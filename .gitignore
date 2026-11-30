@@ -46,3 +46,7 @@ Desktop.ini
 
 # Graphify
 graphify-out/
+
+# Cybersecurity skills (installed locally, not tracked)
+.opencode/skills/
+docs/security-audit-report.md

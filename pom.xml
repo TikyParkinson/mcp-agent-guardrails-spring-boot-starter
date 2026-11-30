@@ -63,7 +63,7 @@
       by CVE-2026-54291 (HIGH), a silent channel-binding authentication downgrade fixed in
       42.7.12. GA verified on Maven Central 2026-07-26.
     -->
-    <postgresql.version>42.7.13</postgresql.version>
+    <postgresql.version>42.7.15</postgresql.version>
     <maven-compiler-plugin.version>3.15.0</maven-compiler-plugin.version>
     <maven-surefire-plugin.version>3.5.6</maven-surefire-plugin.version>
     <!-- Release profile plugins, GA verified on Maven Central 2026-07-24 -->

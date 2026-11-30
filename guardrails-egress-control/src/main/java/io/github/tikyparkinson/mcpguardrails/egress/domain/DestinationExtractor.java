@@ -48,6 +48,8 @@ public final class DestinationExtractor {
 
   private static final Set<String> ALLOWED_URI_SCHEMES = Set.of("http", "https");
 
+  private static final String NOT_A_HOST = "not-a-host";
+
   private DestinationExtractor() {}
 
   /** Extracts the destination, modelling the failure instead of returning null. */
@@ -80,13 +82,13 @@ public final class DestinationExtractor {
   private static DestinationExtraction extractFromUri(String candidate) {
     return hostOfUri(candidate)
         .map(DestinationExtractor::extractFromHost)
-        .orElseGet(() -> new NotDeterminable("not-a-host"));
+        .orElseGet(() -> new NotDeterminable(NOT_A_HOST));
   }
 
   private static DestinationExtraction extractFromEmail(String candidate) {
     int at = candidate.lastIndexOf('@');
     if (at <= 0 || !isPlausibleLocalPart(candidate.substring(0, at))) {
-      return new NotDeterminable("not-a-host");
+      return new NotDeterminable(NOT_A_HOST);
     }
     return extractFromHost(candidate.substring(at + 1));
   }
@@ -109,7 +111,7 @@ public final class DestinationExtractor {
     String normalized = Destination.normalize(rawHost);
     return isHost(normalized)
         ? new Extracted(new Destination(normalized))
-        : new NotDeterminable("not-a-host");
+        : new NotDeterminable(NOT_A_HOST);
   }
 
   /**

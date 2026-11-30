@@ -116,14 +116,16 @@ class BuiltInSecretPatternsTest {
   void shouldRedactEntirePemPrivateKeyBodyAndFooterWhenRedacting() {
     // given: a full multi-line PEM block with surrounding harmless text (H-01)
     String pem =
-        "before\n"
-            + "-----BEGIN RSA PRIVATE KEY-----\n"
-            + "Proc-Type: 4,ENCRYPTED\n"
-            + "DEK-Info: AES-128-CBC,0123456789ABCDEF\n\n"
-            + "MIIEpAIBAAKCAQEAsecretBodyLineOne1234567890+/=\n"
-            + "secretBodyLineTwo0987654321==\n"
-            + "-----END RSA PRIVATE KEY-----\n"
-            + "after";
+        """
+        before
+        -----BEGIN RSA PRIVATE KEY-----
+        Proc-Type: 4,ENCRYPTED
+        DEK-Info: AES-128-CBC,0123456789ABCDEF
+
+        MIIEpAIBAAKCAQEAsecretBodyLineOne1234567890+/=
+        secretBodyLineTwo0987654321==
+        -----END RSA PRIVATE KEY-----
+        after""";
 
     // when
     RedactedText redacted = redact(pem);
@@ -138,9 +140,10 @@ class BuiltInSecretPatternsTest {
   void shouldRedactTruncatedPemBodyWithoutEatingFollowingProse() {
     // given: a PEM key truncated before its END footer, followed by prose
     String truncated =
-        "-----BEGIN OPENSSH PRIVATE KEY-----\n"
-            + "b3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\n"
-            + "ordinary trailing sentence";
+        """
+        -----BEGIN OPENSSH PRIVATE KEY-----
+        b3BlbnNzaC1rZXktdjEAAAAABG5vbmU=
+        ordinary trailing sentence""";
 
     // when
     RedactedText redacted = redact(truncated);

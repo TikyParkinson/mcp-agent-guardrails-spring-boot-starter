@@ -44,7 +44,7 @@ public record ToolInvocationContext(
   }
 
   private static Map<String, Object> copyToleratingNullValues(Map<String, Object> source) {
-    Map<String, Object> copy = new LinkedHashMap<>(source.size());
+    Map<String, Object> copy = LinkedHashMap.newLinkedHashMap(source.size());
     source.forEach((key, value) -> copy.put(Objects.requireNonNull(key, "argument key"), value));
     return Collections.unmodifiableMap(copy);
   }

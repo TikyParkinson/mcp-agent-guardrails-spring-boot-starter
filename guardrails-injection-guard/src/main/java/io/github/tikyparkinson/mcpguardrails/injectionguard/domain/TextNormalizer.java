@@ -134,18 +134,18 @@ public final class TextNormalizer {
 
   private static String stripInvisibles(String text) {
     StringBuilder cleaned = null;
-    for (int i = 0; i < text.length(); ) {
-      int codePoint = text.codePointAt(i);
-      int charCount = Character.charCount(codePoint);
+    int index = 0;
+    while (index < text.length()) {
+      int codePoint = text.codePointAt(index);
       if (isInvisible(codePoint)) {
         if (cleaned == null) {
           cleaned = new StringBuilder(text.length());
-          cleaned.append(text, 0, i);
+          cleaned.append(text, 0, index);
         }
       } else if (cleaned != null) {
         cleaned.appendCodePoint(codePoint);
       }
-      i += charCount;
+      index += Character.charCount(codePoint);
     }
     return cleaned == null ? text : cleaned.toString();
   }

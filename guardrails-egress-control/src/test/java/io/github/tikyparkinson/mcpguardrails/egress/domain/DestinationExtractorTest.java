@@ -165,6 +165,43 @@ class DestinationExtractorTest {
     assertInstanceOf(NotDeterminable.class, DestinationExtractor.extract(hostileLabel));
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "https://evil.com\\@api.internal.example.com",
+        "https://evil.com/exfil?d=secret value&x=@api.internal.example.com",
+        "http://169.254.169.254/latest/meta-data/iam/security-credentials/ "
+            + "#@api.internal.example.com",
+        "//evil.com\\@api.internal.example.com",
+        "https://.../x",
+        "@api.internal.example.com",
+        "evil.com\\@api.internal.example.com",
+        "evil.com/path@api.internal.example.com",
+        "evil.com?q=@api.internal.example.com",
+        "evil.com#@api.internal.example.com",
+        "evil.com @api.internal.example.com",
+        "evil.com\n@api.internal.example.com",
+        "evil.com\u0000@api.internal.example.com",
+        "user@",
+        "...",
+        "javascript:alert(1)@api.internal.example.com",
+        "http:evil.com@api.internal.example.com",
+        "user@-bad-.com",
+        "[::1",
+      })
+  void shouldNotFallBackToEmailOrHostWhenValueIsMalformedUrlOrSmuggledTarget(String value) {
+    // given: malformed URLs and URI-delimited strings must fail closed instead of falling back to
+    // lastIndexOf('@') and extracting an allowlisted host suffix (C-01)
+    // when / then
+    assertInstanceOf(NotDeterminable.class, DestinationExtractor.extract(value));
+  }
+
+  @Test
+  void shouldExtractHostWhenUrlIsProtocolRelative() {
+    // given / when / then
+    assertEquals("api.internal.example.com", extractedHost("//api.internal.example.com/v1/items"));
+  }
+
   @Test
   void shouldRejectNullDestinationWhenExtractedConstructed() {
     // given / when / then

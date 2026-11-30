@@ -42,7 +42,7 @@ public final class DestinationExtractor {
    */
   private static final Pattern LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]*[a-z0-9])?");
 
-  private static final Pattern IPV6 = Pattern.compile("\\[?[0-9a-f:]+]?");
+  private static final Pattern IPV6 = Pattern.compile("[0-9a-f]*+:[0-9a-f:]++");
 
   private DestinationExtractor() {}
 
@@ -53,17 +53,59 @@ public final class DestinationExtractor {
     if (candidate.isEmpty()) {
       return new NotDeterminable("empty");
     }
-    Optional<String> uriHost = hostOfUri(candidate);
-    if (uriHost.isPresent()) {
-      return new Extracted(Destination.of(uriHost.get()));
+    if (looksLikeUri(candidate)) {
+      return extractFromUri(candidate);
     }
+    if (candidate.indexOf('@') >= 0) {
+      return extractFromEmail(candidate);
+    }
+    return extractFromHost(candidate);
+  }
+
+  /**
+   * Anything carrying a scheme authority ({@code ://}) or protocol-relative authority ({@code //})
+   * must be parsed strictly as a URI and never fall back to email extraction. Otherwise a malformed
+   * URL such as {@code https://evil.com\@allowed.com} or one containing a space before
+   * {@code @allowed.com} would fail {@link URI} parsing and slip through as an email to {@code
+   * allowed.com}.
+   */
+  private static boolean looksLikeUri(String candidate) {
+    return candidate.contains("://") || candidate.startsWith("//");
+  }
+
+  private static DestinationExtraction extractFromUri(String candidate) {
+    return hostOfUri(candidate)
+        .map(DestinationExtractor::extractFromHost)
+        .orElseGet(() -> new NotDeterminable("not-a-host"));
+  }
+
+  private static DestinationExtraction extractFromEmail(String candidate) {
     int at = candidate.lastIndexOf('@');
-    String bare = at >= 0 ? candidate.substring(at + 1) : candidate;
-    String normalized = Destination.normalize(bare);
-    if (isHost(normalized)) {
-      return new Extracted(new Destination(normalized));
+    if (at <= 0 || !isPlausibleLocalPart(candidate.substring(0, at))) {
+      return new NotDeterminable("not-a-host");
     }
-    return new NotDeterminable("not-a-host");
+    return extractFromHost(candidate.substring(at + 1));
+  }
+
+  private static boolean isPlausibleLocalPart(String localPart) {
+    for (int i = 0; i < localPart.length(); i++) {
+      char ch = localPart.charAt(i);
+      if (Character.isWhitespace(ch) || Character.isISOControl(ch) || isUriDelimiter(ch)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean isUriDelimiter(char ch) {
+    return ch == ':' || ch == '/' || ch == '\\' || ch == '?' || ch == '#';
+  }
+
+  private static DestinationExtraction extractFromHost(String rawHost) {
+    String normalized = Destination.normalize(rawHost);
+    return isHost(normalized)
+        ? new Extracted(new Destination(normalized))
+        : new NotDeterminable("not-a-host");
   }
 
   /**

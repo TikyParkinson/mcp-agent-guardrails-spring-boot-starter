@@ -1,0 +1,12 @@
+title = "mcp-agent-guardrails-spring-boot-starter gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic test fixtures and specification examples"
+paths = [
+  '''(^|/)src/test/''',
+  '''^docs/specs/''',
+  '''^\.opencode/skills/''',
+]

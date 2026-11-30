@@ -24,16 +24,31 @@ import java.util.Objects;
  *
  * <p>The two finding lists are kept apart because they lead to different decisions: text findings
  * can be redacted, structured ones can only be blocked.
+ *
+ * @param sanitizedContents textual contents after redaction, positionally aligned with the input
+ * @param textFindings credentials found in textual contents
+ * @param structuredFindings credentials found in structured content
+ * @param structuredScanComplete false when the structured scan ran out of budget, so part of the
+ *     structured content was never seen and the guardrail must fail closed
  */
 public record ResultRedaction(
     List<String> sanitizedContents,
     List<SecretFinding> textFindings,
-    List<SecretFinding> structuredFindings) {
+    List<SecretFinding> structuredFindings,
+    boolean structuredScanComplete) {
 
   public ResultRedaction {
     sanitizedContents = List.copyOf(Objects.requireNonNull(sanitizedContents, "sanitizedContents"));
     textFindings = List.copyOf(Objects.requireNonNull(textFindings, "textFindings"));
     structuredFindings =
         List.copyOf(Objects.requireNonNull(structuredFindings, "structuredFindings"));
+  }
+
+  /** A redaction whose structured scan finished within budget. */
+  public ResultRedaction(
+      List<String> sanitizedContents,
+      List<SecretFinding> textFindings,
+      List<SecretFinding> structuredFindings) {
+    this(sanitizedContents, textFindings, structuredFindings, true);
   }
 }

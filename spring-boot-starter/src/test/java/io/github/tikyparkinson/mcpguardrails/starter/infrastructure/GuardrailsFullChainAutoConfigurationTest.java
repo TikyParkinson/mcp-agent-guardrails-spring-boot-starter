@@ -28,12 +28,18 @@ import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateTo
 import io.github.tikyparkinson.mcpguardrails.core.application.port.out.EscalationResolver;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.out.Guardrail;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.out.ResultGuardrail;
+import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
+import io.github.tikyparkinson.mcpguardrails.core.domain.Block;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.application.port.out.ToolDefinitionCatalogPort;
 import io.github.tikyparkinson.mcpguardrails.trifecta.application.port.in.AssessTrifectaUseCase;
 import io.github.tikyparkinson.mcpguardrails.trifecta.application.port.in.ResetSessionUseCase;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.DefaultApplicationArguments;
@@ -269,6 +275,29 @@ class GuardrailsFullChainAutoConfigurationTest {
               // when the escalation side is inspected
               // then no resolver is registered and escalations fall back to the historical error
               assertTrue(context.getBeansOfType(EscalationResolver.class).isEmpty());
+            });
+  }
+
+  @Test
+  void shouldEnforceConfiguredScanBudgetOnOutboundStructuredResults() {
+    // given a tight credential-leak scan budget configured through properties (C-02)
+    runner
+        .withPropertyValues("mcp.guardrails.credential-leak.max-scan-nodes=2")
+        .run(
+            context -> {
+              EvaluateToolResultUseCase outbound = context.getBean(EvaluateToolResultUseCase.class);
+              ToolResultContext result =
+                  new ToolResultContext(
+                      new AgentId("copilot"),
+                      new ToolName("query_db"),
+                      Instant.parse("2026-07-26T10:00:00Z"),
+                      List.of("ok"),
+                      Map.of("a", "1", "b", "2", "c", "3"),
+                      false);
+
+              // when the structured content exceeds the configured budget
+              // then the outbound chain fails closed with Block
+              assertTrue(outbound.evaluate(result).finalDecision() instanceof Block);
             });
   }
 

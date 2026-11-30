@@ -148,6 +148,37 @@ class CredentialLeakResultGuardrailTest {
   }
 
   @Test
+  void shouldBlockWhenStructuredScanRanOutOfBudgetEvenIfNoFindingsWereRecorded() {
+    // given: an incomplete structured scan must fail closed instead of passing through (C-02)
+    redactionReturns(new ResultRedaction(List.of("clean"), List.of(), List.of(), false));
+
+    // when
+    ResultDecision decision = guardrail(OutputAction.REDACT).inspect(CONTEXT);
+
+    // then
+    assertEquals(
+        "tool structured result too large to scan for credentials",
+        assertInstanceOf(Block.class, decision).reason());
+  }
+
+  @Test
+  void shouldBlockWhenStructuredScanIsIncompleteEvenIfTextAlsoHasRedactableLeak() {
+    // given: a redactable text finding must not downgrade an incomplete structured scan to Redact
+    redactionReturns(
+        new ResultRedaction(
+            List.of("API_KEY=[REDACTED:openai-api-key]"),
+            List.of(finding("openai-api-key", "result.text[0]")),
+            List.of(),
+            false));
+
+    // when
+    ResultDecision decision = guardrail(OutputAction.REDACT).inspect(CONTEXT);
+
+    // then
+    assertInstanceOf(Block.class, decision);
+  }
+
+  @Test
   void shouldNeverPutTheValueInTheReasonWhenBlocking() {
     // given
     redactionReturns(

@@ -389,6 +389,21 @@ class GuardedToolCallHandlerOutboundTest {
   }
 
   @Test
+  void shouldAllowInvocationArgumentsWithNullValuesWhenEvaluating() {
+    // given: JSON-RPC requests may include explicit null argument values (M-03)
+    Map<String, Object> args = new java.util.HashMap<>();
+    args.put("path", "/tmp/report.txt");
+    args.put("optionalFilter", null);
+    McpSchema.CallToolRequest requestWithNull = new McpSchema.CallToolRequest("read_file", args);
+    McpSchema.CallToolResult expected =
+        McpSchema.CallToolResult.builder().addTextContent("ok").build();
+    GuardedToolCallHandler handler = handler((ex, req) -> expected, deciding(new PassThrough()));
+
+    // when / then
+    assertSame(expected, handler.apply(exchange, requestWithNull));
+  }
+
+  @Test
   void shouldRejectNullOutboundUseCaseWhenConstructed() {
     // given
     EvaluateToolInvocationUseCase allow = context -> new ChainVerdict(new Allow(), List.of());

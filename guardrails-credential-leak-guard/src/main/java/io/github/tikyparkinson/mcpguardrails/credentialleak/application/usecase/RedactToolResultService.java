@@ -15,6 +15,7 @@
  */
 package io.github.tikyparkinson.mcpguardrails.credentialleak.application.usecase;
 
+import io.github.tikyparkinson.mcpguardrails.core.domain.ScanBudget;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.in.RedactToolResultUseCase;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.in.ResultRedaction;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.out.SecretPatternSetPort;
@@ -22,6 +23,7 @@ import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.RedactedText;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretFinding;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretPattern;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretRedactor;
+import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretScanResult;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretScanner;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,9 +39,16 @@ public final class RedactToolResultService implements RedactToolResultUseCase {
   private static final String STRUCTURED_PREFIX = "result.structured";
 
   private final SecretPatternSetPort patternSetPort;
+  private final ScanBudget budget;
 
+  /** Redacts texts and scans structured content within the default budget. */
   public RedactToolResultService(SecretPatternSetPort patternSetPort) {
+    this(patternSetPort, ScanBudget.defaults());
+  }
+
+  public RedactToolResultService(SecretPatternSetPort patternSetPort, ScanBudget budget) {
     this.patternSetPort = Objects.requireNonNull(patternSetPort, "patternSetPort");
+    this.budget = Objects.requireNonNull(budget, "budget");
   }
 
   @Override
@@ -55,8 +64,9 @@ public final class RedactToolResultService implements RedactToolResultUseCase {
       sanitized.add(redacted.sanitizedText());
       textFindings.addAll(redacted.findings());
     }
-    List<SecretFinding> structuredFindings =
-        SecretScanner.scan(structuredContent, patterns, STRUCTURED_PREFIX).findings();
-    return new ResultRedaction(sanitized, textFindings, structuredFindings);
+    SecretScanResult structuredScan =
+        SecretScanner.scan(structuredContent, patterns, STRUCTURED_PREFIX, budget);
+    return new ResultRedaction(
+        sanitized, textFindings, structuredScan.findings(), structuredScan.complete());
   }
 }

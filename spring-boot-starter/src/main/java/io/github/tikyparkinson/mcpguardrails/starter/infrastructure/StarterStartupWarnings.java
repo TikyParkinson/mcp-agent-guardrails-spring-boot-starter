@@ -15,7 +15,10 @@
  */
 package io.github.tikyparkinson.mcpguardrails.starter.infrastructure;
 
+import io.github.tikyparkinson.mcpguardrails.authz.domain.PermissionEffect;
+import io.github.tikyparkinson.mcpguardrails.authz.infrastructure.GuardrailsAuthzProperties;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.out.EscalationResolver;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -48,5 +51,33 @@ public final class StarterStartupWarnings {
             + " returns an error to the agent instead of reaching a person. That is fail-closed but"
             + " indistinguishable from a failure. Add guardrails-approval-gate to the classpath, or"
             + " publish your own EscalationResolver bean.");
+  }
+
+  /**
+   * Warnings for the given wiring, including escalation and permissive-authz checks.
+   *
+   * @param escalationResolver the resolver in the context, or {@code null} when there is none
+   * @param escalatingGuardrails names of guardrails that can return {@code Escalate}
+   * @param authzProperties active authz properties, or {@code null} when authz is absent
+   */
+  public static List<String> of(
+      EscalationResolver escalationResolver,
+      List<String> escalatingGuardrails,
+      GuardrailsAuthzProperties authzProperties) {
+    List<String> warnings = new ArrayList<>(of(escalationResolver, escalatingGuardrails));
+    if (isPermissiveWithoutRules(authzProperties)) {
+      warnings.add(
+          "authz is enabled with default-effect=ALLOW and no rules under"
+              + " mcp.guardrails.authz.rules, so every tool call is permitted. Set"
+              + " default-effect=DENY with explicit allow rules for production deployments.");
+    }
+    return List.copyOf(warnings);
+  }
+
+  private static boolean isPermissiveWithoutRules(GuardrailsAuthzProperties authzProperties) {
+    return authzProperties != null
+        && authzProperties.enabled()
+        && authzProperties.defaultEffect() == PermissionEffect.ALLOW
+        && authzProperties.rules().isEmpty();
   }
 }

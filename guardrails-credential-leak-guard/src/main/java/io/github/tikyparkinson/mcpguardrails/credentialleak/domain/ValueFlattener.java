@@ -106,10 +106,12 @@ public final class ValueFlattener {
     /**
      * Walks a map by value and by key. A credential used as a field name is still a credential in
      * the arguments, and until F-5 only the value side was looked at. The braces tell an
-     * investigator that the secret was the name of the field rather than its contents, which are
-     * different incidents.
+     * investigator that the secret was the name of the field rather than its contents, while the
+     * positional index keeps the literal secret out of finding locations, error messages and audit
+     * logs.
      */
     private void collectMap(String path, Map<?, ?> map, int depth) {
+      int keyIndex = 0;
       for (Map.Entry<?, ?> entry : map.entrySet()) {
         if (exhausted()) {
           return;
@@ -117,9 +119,10 @@ public final class ValueFlattener {
         Object key = entry.getKey();
         String childPath = path.isEmpty() ? String.valueOf(key) : path + "." + key;
         if (key instanceof String text) {
-          collectText(path + "{" + text + "}", text);
+          collectText(path + "{key#" + keyIndex + "}", text);
         }
         collect(childPath, entry.getValue(), depth + 1);
+        keyIndex++;
       }
     }
 

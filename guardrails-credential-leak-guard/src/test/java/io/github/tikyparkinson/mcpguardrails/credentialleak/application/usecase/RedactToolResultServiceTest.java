@@ -16,16 +16,19 @@
 package io.github.tikyparkinson.mcpguardrails.credentialleak.application.usecase;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import io.github.tikyparkinson.mcpguardrails.core.domain.ScanBudget;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.in.ResultRedaction;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.out.SecretPatternSetPort;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretFinding;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretPattern;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretSeverity;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -151,6 +154,58 @@ class RedactToolResultServiceTest {
 
     // when / then
     assertThrows(NullPointerException.class, () -> service.redact(texts, null));
+  }
+
+  @Test
+  void shouldReportIncompleteStructuredScanWhenStructuredContentExceedsNodeBudget() {
+    // given: a structured payload larger than the scan budget with a secret placed past the cutoff
+    when(patternSetPort.activePatterns()).thenReturn(List.of(TOKEN));
+    RedactToolResultService tightService =
+        new RedactToolResultService(patternSetPort, new ScanBudget(4, 64));
+    Map<String, Object> large = new HashMap<>();
+    for (int i = 0; i < 10; i++) {
+      large.put("k" + i, "harmless-" + i);
+    }
+
+    // when
+    ResultRedaction redaction = tightService.redact(List.of("clean"), large);
+
+    // then: structuredScanComplete must be false so the guardrail fails closed (C-02)
+    assertFalse(redaction.structuredScanComplete());
+  }
+
+  @Test
+  void shouldReportIncompleteStructuredScanWhenStructuredContentExceedsDepthBudget() {
+    // given
+    when(patternSetPort.activePatterns()).thenReturn(List.of(TOKEN));
+    RedactToolResultService tightService =
+        new RedactToolResultService(patternSetPort, new ScanBudget(100, 2));
+    Map<String, Object> deep = Map.of("a", Map.of("b", Map.of("c", "sk-bbbbbbbbbb22")));
+
+    // when
+    ResultRedaction redaction = tightService.redact(List.of("clean"), deep);
+
+    // then
+    assertFalse(redaction.structuredScanComplete());
+  }
+
+  @Test
+  void shouldReportCompleteStructuredScanWhenWithinBudget() {
+    // given
+    when(patternSetPort.activePatterns()).thenReturn(List.of(TOKEN));
+
+    // when
+    ResultRedaction redaction = service.redact(List.of("clean"), Map.of("status", "ok"));
+
+    // then
+    assertTrue(redaction.structuredScanComplete());
+  }
+
+  @Test
+  void shouldRejectNullBudgetWhenConstructed() {
+    // given / when / then
+    assertThrows(
+        NullPointerException.class, () -> new RedactToolResultService(patternSetPort, null));
   }
 
   @Test

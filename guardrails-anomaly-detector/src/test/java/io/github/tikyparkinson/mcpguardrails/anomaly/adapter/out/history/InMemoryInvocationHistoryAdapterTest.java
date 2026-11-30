@@ -274,6 +274,55 @@ class InMemoryInvocationHistoryAdapterTest {
   }
 
   @Test
+  void shouldPurgeExpiredAgentsAndFailClosedWhenMaxAgentsIsReached() {
+    // given: a bounded history holding two active agents (H-06)
+    InMemoryInvocationHistoryAdapter bounded =
+        new InMemoryInvocationHistoryAdapter(ONE_MINUTE, 10, 2);
+    bounded.append(new InvocationRecord("a1", "t", fingerprint(1), START));
+    bounded.append(new InvocationRecord("a2", "t", fingerprint(2), START));
+    // existing agent still updates cleanly at capacity
+    bounded.append(new InvocationRecord("a1", "t", fingerprint(3), START.plusSeconds(10)));
+
+    // when: a third agent arrives while both are still active
+    InvocationRecord thirdActive =
+        new InvocationRecord("a3", "t", fingerprint(4), START.plusSeconds(15));
+
+    // then: fails closed instead of growing unbounded
+    assertThrows(IllegalStateException.class, () -> bounded.append(thirdActive));
+
+    // when: a third agent arrives after the first two expired
+    bounded.append(new InvocationRecord("a3", "t", fingerprint(5), START.plusSeconds(300)));
+
+    // then: expired agents were purged and a3 is tracked
+    assertEquals(1, bounded.trackedAgents());
+  }
+
+  @Test
+  void shouldKeepAgentWithActiveFoldedBaselineWhenDetailedRecordsExpired() {
+    // given: an out-of-order call folded into the baseline (foldedUpTo=300) while the sole
+    // remaining detailed record (t=100) expires before t=300
+    InMemoryInvocationHistoryAdapter bounded =
+        new InMemoryInvocationHistoryAdapter(Duration.ofMinutes(10), 1, 1);
+    bounded.append(new InvocationRecord("a1", "late", fingerprint(1), START.plusSeconds(300)));
+    bounded.append(new InvocationRecord("a1", "early", fingerprint(2), START.plusSeconds(100)));
+
+    // when: a second agent arrives after t=100 expired (cutoff=160) while t=300 is still retained
+    InvocationRecord second =
+        new InvocationRecord("a2", "t1", fingerprint(3), START.plusSeconds(760));
+
+    // then: a1 is not purged because its folded baseline is still alive, so capacity fails closed
+    assertThrows(IllegalStateException.class, () -> bounded.append(second));
+  }
+
+  @Test
+  void shouldRejectMaxAgentsBelowOne() {
+    // given / when / then
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new InMemoryInvocationHistoryAdapter(HALF_HOUR, 500, 0));
+  }
+
+  @Test
   void shouldRejectACapBelowOne() {
     // given a cap of zero
     // when the adapter is built

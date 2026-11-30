@@ -16,6 +16,7 @@
 package io.github.tikyparkinson.mcpguardrails.starter.infrastructure;
 
 import io.github.tikyparkinson.mcpguardrails.audit.application.port.in.RecordAuditEventUseCase;
+import io.github.tikyparkinson.mcpguardrails.authz.infrastructure.GuardrailsAuthzProperties;
 import io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp.AgentIdResolver;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolInvocationUseCase;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolResultUseCase;
@@ -56,6 +57,7 @@ public class GuardrailsCoreAutoConfiguration {
    */
   private static final Set<String> ESCALATION_CAPABLE =
       Set.of(
+          "tool-integrity",
           "authz",
           "injection-guard",
           "credential-leak",
@@ -120,9 +122,14 @@ public class GuardrailsCoreAutoConfiguration {
   @Bean
   @ConditionalOnMissingBean
   public ApplicationRunner guardrailsStartupWarningsRunner(
-      List<Guardrail> guardrails, ObjectProvider<EscalationResolver> escalationResolver) {
+      List<Guardrail> guardrails,
+      ObjectProvider<EscalationResolver> escalationResolver,
+      ObjectProvider<GuardrailsAuthzProperties> authzProperties) {
     return args ->
-        StarterStartupWarnings.of(escalationResolver.getIfAvailable(), escalatingNames(guardrails))
+        StarterStartupWarnings.of(
+                escalationResolver.getIfAvailable(),
+                escalatingNames(guardrails),
+                authzProperties.getIfAvailable())
             .forEach(LOG::warn);
   }
 

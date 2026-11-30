@@ -54,13 +54,27 @@ class ArgumentPathResolverTest {
   }
 
   @Test
-  void shouldKeepOnlyStringsWhenListIsMixed() {
-    // given
+  void shouldFailClosedWhenListContainsNonStringElements() {
+    // given: mixed lists must fail closed rather than dropping non-string destinations (H-07)
     List<Object> mixed = new ArrayList<>(List.of("a@x.com", 42, true));
     Map<String, Object> arguments = Map.of("to", mixed);
 
     // when / then
-    assertEquals(List.of("a@x.com"), ArgumentPathResolver.resolve(arguments, "to"));
+    assertEquals(List.of(), ArgumentPathResolver.resolve(arguments, "to"));
+  }
+
+  @Test
+  void shouldFailClosedWhenListIsEmptyOrContainsBlankOrNullEntries() {
+    // given
+    List<Object> withNull = new ArrayList<>();
+    withNull.add("a@x.com");
+    withNull.add(null);
+
+    // when / then
+    assertEquals(List.of(), ArgumentPathResolver.resolve(Map.of("to", List.of()), "to"));
+    assertEquals(
+        List.of(), ArgumentPathResolver.resolve(Map.of("to", List.of("a@x.com", "   ")), "to"));
+    assertEquals(List.of(), ArgumentPathResolver.resolve(Map.of("to", withNull), "to"));
   }
 
   @Test

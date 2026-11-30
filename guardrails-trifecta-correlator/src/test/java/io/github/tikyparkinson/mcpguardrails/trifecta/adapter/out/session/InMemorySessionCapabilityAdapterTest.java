@@ -391,6 +391,39 @@ class InMemorySessionCapabilityAdapterTest {
   }
 
   @Test
+  void shouldPurgeExpiredSessionsAndFailClosedWhenMaxSessionsIsReached() {
+    // given: a bounded store holding two active sessions (H-06)
+    InMemorySessionCapabilityAdapter bounded =
+        new InMemorySessionCapabilityAdapter(HALF_HOUR, TWO_HOURS, 2);
+    bounded.accumulate(SessionId.ofMcpSession("s1"), PRIVATE, START);
+    bounded.accumulate(SessionId.ofMcpSession("s2"), UNTRUSTED, START);
+    // existing session still accumulates cleanly at capacity
+    bounded.accumulate(SessionId.ofMcpSession("s1"), UNTRUSTED, START.plusSeconds(10));
+
+    // when: a third session arrives while both are active
+    SessionId third = SessionId.ofMcpSession("s3");
+    Instant activeInstant = START.plusSeconds(20);
+
+    // then: fails closed instead of evicting live sessions or growing unbounded
+    assertThrows(
+        IllegalStateException.class, () -> bounded.accumulate(third, PRIVATE, activeInstant));
+
+    // when: the third session arrives after the first two expired
+    bounded.accumulate(third, PRIVATE, START.plusSeconds(2_700));
+
+    // then: expired sessions were purged and s3 is tracked
+    assertEquals(1, bounded.trackedSessions());
+  }
+
+  @Test
+  void shouldRejectMaxSessionsBelowOne() {
+    // given / when / then
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new InMemorySessionCapabilityAdapter(HALF_HOUR, TWO_HOURS, 0));
+  }
+
+  @Test
   void shouldRejectForgettingWithoutASession() {
     // given no session
     // when forgotten

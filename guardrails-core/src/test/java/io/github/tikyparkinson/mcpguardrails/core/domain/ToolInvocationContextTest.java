@@ -46,6 +46,35 @@ class ToolInvocationContextTest {
   }
 
   @Test
+  void shouldPreserveNullArgumentValuesWithoutThrowing() {
+    // given: JSON-RPC arguments legitimately carry explicit null values (M-03)
+    Map<String, Object> arguments = new HashMap<>();
+    arguments.put("filter", null);
+    arguments.put("query", "hello");
+
+    // when
+    ToolInvocationContext context =
+        new ToolInvocationContext(AGENT, TOOL, NOW, arguments, Map.of());
+
+    // then
+    assertEquals(2, context.arguments().size());
+    assertEquals(null, context.arguments().get("filter"));
+    assertEquals("hello", context.arguments().get("query"));
+  }
+
+  @Test
+  void shouldRejectNullArgumentKeyWhenConstructed() {
+    // given
+    Map<String, Object> arguments = new HashMap<>();
+    arguments.put(null, "value");
+
+    // when / then
+    assertThrows(
+        NullPointerException.class,
+        () -> new ToolInvocationContext(AGENT, TOOL, NOW, arguments, Map.of()));
+  }
+
+  @Test
   void shouldRejectNullFieldsWhenConstructed() {
     // given / when / then
     assertThrows(

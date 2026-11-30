@@ -238,10 +238,10 @@ public final class GuardedToolCallHandler
 
   private static Optional<String> redactableText(McpSchema.Content content) {
     return switch (content) {
-      case McpSchema.TextContent text -> Optional.of(text.text());
+      case McpSchema.TextContent text -> Optional.ofNullable(text.text());
       case McpSchema.EmbeddedResource embedded ->
           embedded.resource() instanceof McpSchema.TextResourceContents textual
-              ? Optional.of(textual.text())
+              ? Optional.ofNullable(textual.text())
               : Optional.empty();
       default -> Optional.empty();
     };

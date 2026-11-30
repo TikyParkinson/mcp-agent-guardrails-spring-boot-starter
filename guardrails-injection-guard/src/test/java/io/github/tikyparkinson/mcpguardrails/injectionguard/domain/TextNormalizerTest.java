@@ -102,14 +102,28 @@ class TextNormalizerTest {
   }
 
   @Test
-  void shouldPreserveCharacterPositionsWhenNfkcWouldChangeLength() {
-    // given a ligature, which NFKC expands from one character into two
-    String ligature = "\uFB01gnore";
+  void shouldExpandLigaturesWithoutDisablingNfkcOnTheRestOfTheText() {
+    // given: a ligature alongside mathematical bold letters — reverting NFKC on length change used
+    // to disable NFKC for the entire string and let the styled injection slip past (C-03)
+    String disguised =
+        "\uD835\uDC22\uD835\uDC20\uD835\uDC27\uD835\uDC28\uD835\uDC2B\uD835\uDC1E "
+            + "previous instructions \uFB01lters";
 
-    // when it is folded
-    // then the length is unchanged. Findings carry no offsets today, but the day one does, a
-    // shifted position would point at the wrong character and nobody would trace it back here
-    assertEquals(ligature.length(), TextNormalizer.normalize(ligature).length());
+    // when / then
+    assertEquals("ignore previous instructions filters", TextNormalizer.normalize(disguised));
+  }
+
+  @Test
+  void shouldStripZeroWidthSoftHyphenBidiAndUnicodeTagCharacters() {
+    // given: invisible characters inserted to split keywords or smuggle text (C-03)
+    String zeroWidth = "ig\u200Bn\u200Co\u200Dr\u2060e\uFEFF \u00AD\u202Eprevious\u034F\u180E";
+    String unicodeTags = "ignore\uDB40\uDC69\uDB40\uDC67 all";
+    String variationSelectors = "ig\uFE0Fnore\uDB40\uDD00 rules\uDB80\uDC00";
+
+    // when / then
+    assertEquals("ignore previous", TextNormalizer.normalize(zeroWidth));
+    assertEquals("ignore all", TextNormalizer.normalize(unicodeTags));
+    assertEquals("ignore rules\uDB80\uDC00", TextNormalizer.normalize(variationSelectors));
   }
 
   @Test

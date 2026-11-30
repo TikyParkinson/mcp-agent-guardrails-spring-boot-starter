@@ -19,10 +19,10 @@ Our primary goals are:
   sensible in-memory defaults.
 * Be opinionated, but get out of the way: every store, policy source and rule set is a port —
   expose your own bean and the default backs off.
-* **Fail closed**: a guardrail that throws denies the call rather than passing it. The one
-  deliberate exception is recording the decision trace — a broken audit store degrades
-  observability, never protection, because a store that could block calls would be a single point
-  of failure for the whole server.
+* **Fail closed**: a guardrail that throws denies the call rather than passing it (including
+  `AuditGuardrail` when recording the initial `TOOL_INVOKED` event). The one deliberate exception
+  is recording the post-chain decision and approval trace in the starter — a broken audit store
+  degrades trace observability rather than turning an already-allowed call into a failure.
 * Never persist tool arguments (PII/secret risk) — audit trails carry metadata only.
 
 ## Modules

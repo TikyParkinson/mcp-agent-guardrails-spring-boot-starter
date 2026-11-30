@@ -17,40 +17,78 @@ package io.github.tikyparkinson.mcpguardrails.ratelimit.adapter.out.persistence;
 
 import io.github.tikyparkinson.mcpguardrails.ratelimit.application.port.out.RateLimitStorePort;
 import java.time.Instant;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Default in-memory counter store. Windows older than the one being touched are evicted lazily on
- * increment (no cleanup threads — the library must not manage its own lifecycle). Intended for
+ * Default in-memory counter store. Each {@code (agentId, toolName)} pair keeps only its active
+ * window and resets in O(1) when a newer window arrives (no cleanup threads — the library must not
+ * manage its own lifecycle).
+ *
+ * <p>Bounded by {@code maxEntries} so an attacker rotating agent identifiers cannot exhaust heap
+ * memory. When the cap is reached, entries from earlier windows are purged first; if all slots are
+ * still active, the store fails closed rather than evicting live rate-limit counters. Intended for
  * single-instance deployments; use the JDBC adapter (or your own) for shared state.
  */
 public final class InMemoryRateLimitStoreAdapter implements RateLimitStorePort {
 
-  private record WindowKey(String agentId, String toolName, Instant windowStart) {}
+  /** Default cap on distinct {@code (agentId, toolName)} counters held in memory. */
+  public static final int DEFAULT_MAX_ENTRIES = 10_000;
 
-  private final Map<WindowKey, AtomicLong> counters = new ConcurrentHashMap<>();
+  private record CounterKey(String agentId, String toolName) {}
+
+  private record WindowCount(Instant windowStart, long count) {}
+
+  private final int maxEntries;
+  private final ConcurrentHashMap<CounterKey, WindowCount> counters = new ConcurrentHashMap<>();
+
+  public InMemoryRateLimitStoreAdapter() {
+    this(DEFAULT_MAX_ENTRIES);
+  }
+
+  /**
+   * @param maxEntries maximum number of active {@code (agentId, toolName)} counters kept at once;
+   *     must be at least 1
+   */
+  public InMemoryRateLimitStoreAdapter(int maxEntries) {
+    if (maxEntries < 1) {
+      throw new IllegalArgumentException("maxEntries must be at least 1, was " + maxEntries);
+    }
+    this.maxEntries = maxEntries;
+  }
 
   @Override
   public long incrementAndCount(String agentId, String toolName, Instant windowStart) {
     Objects.requireNonNull(agentId, "agentId");
     Objects.requireNonNull(toolName, "toolName");
     Objects.requireNonNull(windowStart, "windowStart");
-    evictOlderWindows(agentId, toolName, windowStart);
-    return counters
-        .computeIfAbsent(new WindowKey(agentId, toolName, windowStart), key -> new AtomicLong())
-        .incrementAndGet();
+    CounterKey key = new CounterKey(agentId, toolName);
+    ensureCapacity(key, windowStart);
+    WindowCount updated =
+        counters.compute(
+            key,
+            (unused, existing) -> {
+              if (existing == null || existing.windowStart().isBefore(windowStart)) {
+                return new WindowCount(windowStart, 1L);
+              }
+              return new WindowCount(existing.windowStart(), existing.count() + 1L);
+            });
+    return updated.count();
   }
 
-  private void evictOlderWindows(String agentId, String toolName, Instant current) {
-    counters
-        .keySet()
-        .removeIf(
-            key ->
-                key.agentId().equals(agentId)
-                    && key.toolName().equals(toolName)
-                    && key.windowStart().isBefore(current));
+  /** Number of {@code (agentId, toolName)} entries currently tracked. */
+  public int trackedEntries() {
+    return counters.size();
+  }
+
+  private void ensureCapacity(CounterKey key, Instant windowStart) {
+    if (counters.containsKey(key) || counters.size() < maxEntries) {
+      return;
+    }
+    counters.entrySet().removeIf(entry -> entry.getValue().windowStart().isBefore(windowStart));
+    if (counters.size() >= maxEntries) {
+      throw new IllegalStateException(
+          "in-memory rate limit store capacity reached (" + maxEntries + ")");
+    }
   }
 }

@@ -57,6 +57,9 @@ public final class CredentialLeakResultGuardrail implements ResultGuardrail {
           "credential detected in structured result (%s); structured content cannot be redacted"
               .formatted(CredentialLeakGuardrail.describe(redaction.structuredFindings())));
     }
+    if (!redaction.structuredScanComplete()) {
+      return new Block("tool structured result too large to scan for credentials");
+    }
     if (redaction.textFindings().isEmpty()) {
       return new PassThrough();
     }

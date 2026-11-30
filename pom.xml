@@ -72,7 +72,7 @@
     <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
     <central-publishing.version>0.11.0</central-publishing.version>
     <!-- SonarCloud analysis (GA verified on Maven Central 2026-07-24) -->
-    <sonar-maven-plugin.version>5.7.0.6970</sonar-maven-plugin.version>
+    <sonar-maven-plugin.version>5.9.0.7382</sonar-maven-plugin.version>
     <sonar.projectKey>TikyParkinson_mcp-agent-guardrails-spring-boot-starter</sonar.projectKey>
     <sonar.organization>tikyparkinson</sonar.organization>
     <sonar.host.url>https://sonarcloud.io</sonar.host.url>

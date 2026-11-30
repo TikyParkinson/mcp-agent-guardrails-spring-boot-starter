@@ -47,14 +47,16 @@ class SecretObfuscationTest {
   }
 
   @Test
-  void shouldReportKeysWithBracesWhenTheSecretIsAFieldName() {
-    // given a secret as a field name
+  void shouldReportKeysWithBracesWithoutLeakingTheSecretKeyValue() {
+    // given a secret as a field name (H-02)
     SecretScanResult result = scan(Map.of("payload", Map.of(AWS_KEY, "valor")));
 
     // when the location is read
-    // then the braces say it was the name and not the contents. They are different incidents for
-    // whoever investigates, and the location is all they get
-    assertEquals("arguments.payload{" + AWS_KEY + "}", result.findings().get(0).location());
+    // then the braces say it was a key rather than a value, and the literal secret never appears in
+    // the finding location (which reaches both the model and the audit log)
+    String location = result.findings().get(0).location();
+    assertEquals("arguments.payload{key#0}", location);
+    assertFalse(location.contains(AWS_KEY));
   }
 
   @Test

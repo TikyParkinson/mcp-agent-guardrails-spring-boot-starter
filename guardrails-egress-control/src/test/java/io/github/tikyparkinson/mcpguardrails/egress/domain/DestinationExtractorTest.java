@@ -196,6 +196,22 @@ class DestinationExtractorTest {
     assertInstanceOf(NotDeterminable.class, DestinationExtractor.extract(value));
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "file://api.internal.example.com/etc/passwd",
+        "gopher://api.internal.example.com:6379/_INFO",
+        "dict://api.internal.example.com:11211/stat",
+        "ftp://api.internal.example.com/secret.txt",
+        "jar://api.internal.example.com/archive.jar",
+        "ldap://api.internal.example.com/dc=corp",
+      })
+  void shouldRejectNonHttpUriSchemesEvenWhenHostWouldBeAllowlisted(String value) {
+    // given: SSRF protocol handlers must be rejected even if the host is on the allowlist (H-07)
+    // when / then
+    assertInstanceOf(NotDeterminable.class, DestinationExtractor.extract(value));
+  }
+
   @Test
   void shouldExtractHostWhenUrlIsProtocolRelative() {
     // given / when / then

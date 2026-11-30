@@ -17,8 +17,10 @@ package io.github.tikyparkinson.mcpguardrails.egress.domain;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -43,6 +45,8 @@ public final class DestinationExtractor {
   private static final Pattern LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]*[a-z0-9])?");
 
   private static final Pattern IPV6 = Pattern.compile("[0-9a-f]*+:[0-9a-f:]++");
+
+  private static final Set<String> ALLOWED_URI_SCHEMES = Set.of("http", "https");
 
   private DestinationExtractor() {}
 
@@ -109,14 +113,20 @@ public final class DestinationExtractor {
   }
 
   /**
-   * The host of the value when it is a URL with one.
+   * The host of the value when it is an HTTP(S) or protocol-relative URL with one.
    *
-   * <p>Empty covers both failures of the parser and the ones it reports without complaining: an
-   * internationalized host makes {@code getHost()} yield nothing at all.
+   * <p>Dangerous schemes such as {@code file://}, {@code gopher://} or {@code dict://} are rejected
+   * even when their host appears on the allowlist. Empty also covers parser failures and
+   * internationalized hosts where {@code getHost()} yields nothing.
    */
   private static Optional<String> hostOfUri(String candidate) {
     try {
-      return Optional.ofNullable(new URI(candidate).getHost());
+      URI uri = new URI(candidate);
+      String scheme = uri.getScheme();
+      if (scheme != null && !ALLOWED_URI_SCHEMES.contains(scheme.toLowerCase(Locale.ROOT))) {
+        return Optional.empty();
+      }
+      return Optional.ofNullable(uri.getHost());
     } catch (URISyntaxException _) {
       return Optional.empty();
     }

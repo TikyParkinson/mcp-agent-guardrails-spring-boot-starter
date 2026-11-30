@@ -54,7 +54,8 @@ Matching compares whole domain labels: `*.internal.corp` accepts `a.internal.cor
 `a.b.internal.corp`, but **not** the apex `internal.corp` — list it separately, as in the example
 above — and never `internal.corp.evil.com` or `notinternal.corp`.
 
-Three limits worth knowing before deploying: the allowlist is about **hosts**, so
+Three limits worth knowing before deploying: the allowlist is about **hosts** on `http`/`https`
+URLs (non-HTTP schemes such as `file://`, `gopher://`, `dict://` and `ftp://` are rejected), so
 `api.github.com` also permits `https://api.github.com:8443/anything`; hosts with non-ASCII
 characters cannot be parsed and are therefore always denied, which blocks homograph domains but
 also legitimate internationalized ones; and an IP written in a non-canonical form
@@ -84,11 +85,13 @@ latency is added to every tool call.
 
 ## What this guardrail cannot do
 
-It checks the destination a tool **declares** in its arguments, not the traffic it actually
-opens. A tool that ignores its `url` parameter and connects somewhere else is invisible from
-here: containing that needs network-level control or a sandbox around the tool, which is outside
-the reach of a guardrails library. Do not treat this module as a substitute for egress filtering
-at the infrastructure layer.
+It checks the destination a tool **declares** in its arguments lexically, not the network
+connection it actually opens. A tool that ignores its `url` parameter, follows an HTTP `30x`
+redirect from an allowlisted host to an external or internal target, or connects to an allowlisted
+domain affected by DNS rebinding (resolving to RFC 1918, loopback or cloud metadata
+`169.254.169.254`) is outside what argument inspection can see. Pair this guardrail with
+client-side redirect/IP-range restrictions and network-level egress filtering at the
+infrastructure layer.
 
 ## License
 

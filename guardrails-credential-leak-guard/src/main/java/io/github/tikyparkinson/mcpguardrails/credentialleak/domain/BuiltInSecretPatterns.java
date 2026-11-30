@@ -46,7 +46,10 @@ public final class BuiltInSecretPatterns {
               "jwt", "eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", CONFIRMED),
           SecretPattern.of(
               "private-key-block",
-              "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----",
+              "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"
+                  + "(?:[\\r\\n]++(?:(?:Proc-Type|DEK-Info):[^\\r\\n]++[\\r\\n]++)*+"
+                  + "(?:[A-Za-z0-9+/=]++(?=[ \\t]*(?:[\\r\\n]|$))[\\r\\n]*+)++"
+                  + "(?:-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----)?)?",
               CONFIRMED),
           SecretPattern.of(
               "connection-string-password",

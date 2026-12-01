@@ -21,21 +21,32 @@ import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.BaselineEstabl
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.IntegrityCheckResult;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.Match;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.Mismatch;
+import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.PoisonedDefinition;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.ToolDefinition;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.ToolFingerprint;
+import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.ToolPoisoningScanner;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
 /**
- * TOFU verification: the first verified definition becomes the trusted baseline; later
- * verifications compare against it. Store failures propagate (fail-closed in the chain).
+ * TOFU verification: the first clean definition becomes the trusted baseline; later verifications
+ * compare against it. When {@code scanOnFirstUse} is enabled (default), definitions carrying covert
+ * tool-poisoning instructions are rejected before any baseline is recorded. Store failures
+ * propagate (fail-closed in the chain).
  */
 public final class VerifyToolIntegrityService implements VerifyToolIntegrityUseCase {
 
   private final ToolBaselineStorePort store;
+  private final boolean scanOnFirstUse;
 
   public VerifyToolIntegrityService(ToolBaselineStorePort store) {
+    this(store, true);
+  }
+
+  public VerifyToolIntegrityService(ToolBaselineStorePort store, boolean scanOnFirstUse) {
     this.store = Objects.requireNonNull(store, "store");
+    this.scanOnFirstUse = scanOnFirstUse;
   }
 
   @Override
@@ -45,6 +56,12 @@ public final class VerifyToolIntegrityService implements VerifyToolIntegrityUseC
     Optional<ToolFingerprint> existing = store.find(current.toolName());
     if (existing.isPresent()) {
       return compare(existing.get(), actual);
+    }
+    if (scanOnFirstUse) {
+      List<String> indicators = ToolPoisoningScanner.scan(current);
+      if (!indicators.isEmpty()) {
+        return new PoisonedDefinition(actual, indicators);
+      }
     }
     ToolFingerprint winner = store.establishIfAbsent(current.toolName(), actual);
     return winner.equals(actual) ? new BaselineEstablished(actual) : new Mismatch(winner, actual);

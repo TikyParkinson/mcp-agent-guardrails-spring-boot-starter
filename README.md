@@ -54,8 +54,19 @@ Add the starter — that is all it takes:
 </dependency>
 ```
 
-Any `SyncToolSpecification` bean in your MCP server is decorated automatically; you do not change
-how you register tools. A denied call returns an `isError` MCP result and the tool never runs.
+Any `SyncToolSpecification` or `AsyncToolSpecification` bean (including `List` beans of either)
+in your MCP server is decorated automatically; you do not change how you register tools. A denied
+call returns an `isError` MCP result and the tool never runs.
+
+### Authenticating agent identity in production
+
+By default, `AgentIdResolver` reads the client-declared `clientInfo.name` from the MCP handshake,
+which works out of the box for local/single-client setups but can be spoofed by untrusted clients.
+In multi-client deployments where `authz`, `ratelimit` or `anomaly-detector` depend on agent
+identity, publish your own `AgentIdResolver` bean — for example
+`AgentIdResolver.fromTransportContext("auth.subject")` backed by a Spring Security / OAuth2 / mTLS
+transport filter. The starter logs a start-up warning when the default resolver is paired with
+identity-dependent guardrails.
 
 ### Out of the box
 

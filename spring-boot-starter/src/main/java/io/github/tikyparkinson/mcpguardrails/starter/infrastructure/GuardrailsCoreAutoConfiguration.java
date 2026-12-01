@@ -65,6 +65,9 @@ public class GuardrailsCoreAutoConfiguration {
           "anomaly-detector",
           "trifecta-correlator");
 
+  private static final Set<String> IDENTITY_DEPENDENT =
+      Set.of("authz", "ratelimit", "anomaly-detector");
+
   @Bean
   @ConditionalOnMissingBean
   public Clock mcpGuardrailsClock() {
@@ -124,25 +127,27 @@ public class GuardrailsCoreAutoConfiguration {
   public ApplicationRunner guardrailsStartupWarningsRunner(
       List<Guardrail> guardrails,
       ObjectProvider<EscalationResolver> escalationResolver,
-      ObjectProvider<GuardrailsAuthzProperties> authzProperties) {
+      ObjectProvider<GuardrailsAuthzProperties> authzProperties,
+      ObjectProvider<AgentIdResolver> agentIdResolver) {
     return args ->
         StarterStartupWarnings.of(
                 escalationResolver.getIfAvailable(),
                 escalatingNames(guardrails),
-                authzProperties.getIfAvailable())
+                authzProperties.getIfAvailable(),
+                agentIdResolver.getIfAvailable(),
+                identityDependentNames(guardrails))
             .forEach(LOG::warn);
   }
 
-  /**
-   * Guardrails whose configuration allows an {@code Escalate}. Read from each one's own name rather
-   * than by evaluating them: asking a guardrail to decide at start-up would need an invocation that
-   * does not exist yet.
-   */
   private static List<String> escalatingNames(List<Guardrail> guardrails) {
-    return guardrails.stream()
-        .map(Guardrail::name)
-        .filter(ESCALATION_CAPABLE::contains)
-        .sorted()
-        .toList();
+    return matchingNames(guardrails, ESCALATION_CAPABLE);
+  }
+
+  private static List<String> identityDependentNames(List<Guardrail> guardrails) {
+    return matchingNames(guardrails, IDENTITY_DEPENDENT);
+  }
+
+  private static List<String> matchingNames(List<Guardrail> guardrails, Set<String> group) {
+    return guardrails.stream().map(Guardrail::name).filter(group::contains).sorted().toList();
   }
 }

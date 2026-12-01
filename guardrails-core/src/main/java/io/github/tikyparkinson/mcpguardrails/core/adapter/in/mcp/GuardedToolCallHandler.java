@@ -152,13 +152,10 @@ public final class GuardedToolCallHandler
     };
   }
 
-  /**
-   * Never lets a failing resolver turn into permission: an approval channel that is down or
-   * misbehaving must close the door, not open it. Same rule as {@code GuardrailChain.safeEvaluate}.
-   */
-  private EscalationOutcome safeResolve(ToolInvocationContext context, ChainVerdict verdict) {
+  static EscalationOutcome safeResolve(
+      EscalationResolver resolver, ToolInvocationContext context, ChainVerdict verdict) {
     try {
-      EscalationOutcome outcome = escalationResolver.resolve(context, verdict);
+      EscalationOutcome outcome = resolver.resolve(context, verdict);
       return outcome == null
           ? new RejectedExecution("approval resolver returned no outcome")
           : outcome;
@@ -167,17 +164,27 @@ public final class GuardedToolCallHandler
     }
   }
 
-  private McpSchema.CallToolResult guardedDelegate(
-      McpSyncServerExchange exchange,
-      McpSchema.CallToolRequest request,
-      ToolInvocationContext invocation) {
-    McpSchema.CallToolResult result = delegate.apply(exchange, request);
+  private EscalationOutcome safeResolve(ToolInvocationContext context, ChainVerdict verdict) {
+    return safeResolve(escalationResolver, context, verdict);
+  }
+
+  static McpSchema.CallToolResult applyOutbound(
+      McpSchema.CallToolResult result,
+      ToolInvocationContext invocation,
+      EvaluateToolResultUseCase resultUseCase) {
     ToolResultContext resultContext = toResultContext(result, invocation);
     return switch (resultUseCase.evaluate(resultContext).finalDecision()) {
       case PassThrough _ -> result;
       case Redact(List<String> sanitized, _) -> redacted(result, sanitized);
       case Block(String reason) -> errorResult("Tool result blocked by guardrails: " + reason);
     };
+  }
+
+  private McpSchema.CallToolResult guardedDelegate(
+      McpSyncServerExchange exchange,
+      McpSchema.CallToolRequest request,
+      ToolInvocationContext invocation) {
+    return applyOutbound(delegate.apply(exchange, request), invocation, resultUseCase);
   }
 
   private ToolInvocationContext toContext(
@@ -292,7 +299,7 @@ public final class GuardedToolCallHandler
         embedded.meta());
   }
 
-  private static McpSchema.CallToolResult errorResult(String message) {
+  static McpSchema.CallToolResult errorResult(String message) {
     return McpSchema.CallToolResult.builder().isError(true).addTextContent(message).build();
   }
 }

@@ -84,4 +84,35 @@ public final class GuardrailToolDecorator {
             clock,
             escalationResolver));
   }
+
+  /**
+   * Returns a copy of the given asynchronous tool specification with its call handler guarded on
+   * both directions and with an optional escalation resolver.
+   *
+   * @param specification the async MCP tool specification to decorate
+   * @param useCase inbound guardrail chain
+   * @param resultUseCase outbound result guardrail chain
+   * @param agentIdResolver resolves the calling agent identity from the async exchange
+   * @param clock clock stamping each invocation
+   * @param escalationResolver optional escalation resolver; {@code null} fails closed with an error
+   * @return decorated async tool specification
+   */
+  public static McpServerFeatures.AsyncToolSpecification decorateAsync(
+      McpServerFeatures.AsyncToolSpecification specification,
+      EvaluateToolInvocationUseCase useCase,
+      EvaluateToolResultUseCase resultUseCase,
+      AgentIdResolver agentIdResolver,
+      Clock clock,
+      EscalationResolver escalationResolver) {
+    Objects.requireNonNull(specification, SPECIFICATION);
+    return new McpServerFeatures.AsyncToolSpecification(
+        specification.tool(),
+        new GuardedAsyncToolCallHandler(
+            specification.callHandler(),
+            useCase,
+            resultUseCase,
+            agentIdResolver,
+            clock,
+            escalationResolver));
+  }
 }

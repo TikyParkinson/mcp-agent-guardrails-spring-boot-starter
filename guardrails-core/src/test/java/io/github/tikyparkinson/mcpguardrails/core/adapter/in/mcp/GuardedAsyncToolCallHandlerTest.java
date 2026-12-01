@@ -1,0 +1,226 @@
+/*
+ * Copyright 2026 TikyParkinson
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolInvocationUseCase;
+import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolResultUseCase;
+import io.github.tikyparkinson.mcpguardrails.core.application.port.out.EscalationResolver;
+import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ApprovedExecution;
+import io.github.tikyparkinson.mcpguardrails.core.domain.Block;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
+import io.github.tikyparkinson.mcpguardrails.core.domain.Deny;
+import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
+import io.github.tikyparkinson.mcpguardrails.core.domain.PassThrough;
+import io.github.tikyparkinson.mcpguardrails.core.domain.Redact;
+import io.github.tikyparkinson.mcpguardrails.core.domain.RejectedExecution;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
+import io.modelcontextprotocol.server.McpAsyncServerExchange;
+import io.modelcontextprotocol.server.McpServerFeatures;
+import io.modelcontextprotocol.spec.McpSchema;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
+import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Mono;
+
+/** Covers async MCP tool specification decoration and invocation handling (H-04). */
+class GuardedAsyncToolCallHandlerTest {
+
+  private static final Instant NOW = Instant.parse("2026-07-26T10:00:00Z");
+  private static final Clock FIXED_CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+  private static final EvaluateToolResultUseCase PASS_THROUGH =
+      ctx -> new ResultVerdict(new PassThrough(), List.of());
+
+  private static String firstText(McpSchema.CallToolResult result) {
+    return ((McpSchema.TextContent) result.content().getFirst()).text();
+  }
+
+  private static McpSchema.CallToolResult okResult(String text) {
+    return McpSchema.CallToolResult.builder().addTextContent(text).build();
+  }
+
+  @Test
+  void shouldAllowAndApplyOutboundRedactionOnAsyncSpecification() {
+    // given
+    McpAsyncServerExchange exchange = mock(McpAsyncServerExchange.class);
+    when(exchange.getClientInfo()).thenReturn(new McpSchema.Implementation("copilot", "1.0"));
+    when(exchange.sessionId()).thenReturn("sess-async-1");
+    AtomicReference<ToolInvocationContext> captured = new AtomicReference<>();
+
+    McpServerFeatures.AsyncToolSpecification spec =
+        McpServerFeatures.AsyncToolSpecification.builder()
+            .tool(McpSchema.Tool.builder("read_file").build())
+            .callHandler((ex, req) -> Mono.just(okResult("secret-value")))
+            .build();
+
+    McpServerFeatures.AsyncToolSpecification decorated =
+        GuardrailToolDecorator.decorateAsync(
+            spec,
+            ctx -> {
+              captured.set(ctx);
+              return new ChainVerdict(new Allow(), List.of());
+            },
+            ctx -> new ResultVerdict(new Redact(List.of("[REDACTED]"), "secret"), List.of()),
+            AgentIdResolver.clientInfoName(),
+            FIXED_CLOCK,
+            null);
+
+    // when
+    McpSchema.CallToolResult result =
+        decorated
+            .callHandler()
+            .apply(exchange, new McpSchema.CallToolRequest("read_file", null))
+            .block();
+
+    // then
+    assertNotSame(spec, decorated);
+    assertEquals("[REDACTED]", firstText(result));
+    assertEquals("copilot", captured.get().agentId().value());
+    assertEquals("sess-async-1", captured.get().metadata().get(GuardedToolCallHandler.SESSION_ID));
+  }
+
+  @Test
+  void shouldDenyWithoutInvokingAsyncDelegate() {
+    // given
+    @SuppressWarnings("unchecked")
+    BiFunction<McpAsyncServerExchange, McpSchema.CallToolRequest, Mono<McpSchema.CallToolResult>>
+        delegate = mock(BiFunction.class);
+    GuardedAsyncToolCallHandler handler =
+        new GuardedAsyncToolCallHandler(
+            delegate,
+            ctx -> new ChainVerdict(new Deny("forbidden"), List.of()),
+            PASS_THROUGH,
+            AgentIdResolver.clientInfoName(),
+            FIXED_CLOCK,
+            null);
+
+    // when
+    McpSchema.CallToolResult result =
+        handler.apply(null, new McpSchema.CallToolRequest("drop_db", Map.of())).block();
+
+    // then
+    assertTrue(result.isError());
+    assertEquals("Tool call denied by guardrails: forbidden", firstText(result));
+    verifyNoInteractions(delegate);
+  }
+
+  @Test
+  void shouldHandleEscalationPathsAndOutboundBlocking() {
+    // given: no resolver fails closed
+    GuardedAsyncToolCallHandler noResolver =
+        new GuardedAsyncToolCallHandler(
+            (ex, req) -> Mono.just(okResult("ok")),
+            ctx -> new ChainVerdict(new Escalate("sensitive"), List.of()),
+            PASS_THROUGH,
+            AgentIdResolver.clientInfoName(),
+            FIXED_CLOCK,
+            null);
+    McpSchema.CallToolResult noResolverResult =
+        noResolver.apply(null, new McpSchema.CallToolRequest("send", Map.of())).block();
+    assertTrue(noResolverResult.isError());
+    assertTrue(firstText(noResolverResult).contains("requires approval"));
+
+    // given: approved escalation still runs outbound chain (and blocks if outbound blocks)
+    EscalationResolver approve = (ctx, v) -> new ApprovedExecution("alice");
+    GuardedAsyncToolCallHandler approvedThenBlocked =
+        new GuardedAsyncToolCallHandler(
+            (ex, req) -> Mono.just(okResult("leaked")),
+            ctx -> new ChainVerdict(new Escalate("sensitive"), List.of()),
+            ctx -> new ResultVerdict(new Block("secret leak"), List.of()),
+            AgentIdResolver.clientInfoName(),
+            FIXED_CLOCK,
+            approve);
+    McpSchema.CallToolResult blockedResult =
+        approvedThenBlocked.apply(null, new McpSchema.CallToolRequest("send", Map.of())).block();
+    assertTrue(blockedResult.isError());
+    assertEquals("Tool result blocked by guardrails: secret leak", firstText(blockedResult));
+
+    // given: rejected escalation does not invoke delegate
+    EscalationResolver reject = (ctx, v) -> new RejectedExecution("denied by alice");
+    GuardedAsyncToolCallHandler rejected =
+        new GuardedAsyncToolCallHandler(
+            (ex, req) -> Mono.just(okResult("should not run")),
+            ctx -> new ChainVerdict(new Escalate("sensitive"), List.of()),
+            PASS_THROUGH,
+            AgentIdResolver.clientInfoName(),
+            FIXED_CLOCK,
+            reject);
+    McpSchema.CallToolResult rejectedResult =
+        rejected.apply(null, new McpSchema.CallToolRequest("send", Map.of())).block();
+    assertTrue(rejectedResult.isError());
+    assertEquals("Tool call not approved: denied by alice", firstText(rejectedResult));
+  }
+
+  @Test
+  void shouldHandleMissingBlankAndThrowingSessionIdsGracefully() {
+    // given
+    AtomicReference<Map<String, Object>> capturedMeta = new AtomicReference<>();
+    GuardedAsyncToolCallHandler handler =
+        new GuardedAsyncToolCallHandler(
+            (ex, req) -> Mono.just(okResult("ok")),
+            ctx -> {
+              capturedMeta.set(ctx.metadata());
+              return new ChainVerdict(new Allow(), List.of());
+            },
+            PASS_THROUGH,
+            AgentIdResolver.clientInfoName(),
+            FIXED_CLOCK,
+            null);
+
+    McpAsyncServerExchange nullSession = mock(McpAsyncServerExchange.class);
+    when(nullSession.sessionId()).thenReturn(null);
+    handler.apply(nullSession, new McpSchema.CallToolRequest("t", Map.of())).block();
+    assertTrue(capturedMeta.get().isEmpty());
+
+    McpAsyncServerExchange blankSession = mock(McpAsyncServerExchange.class);
+    when(blankSession.sessionId()).thenReturn("  ");
+    handler.apply(blankSession, new McpSchema.CallToolRequest("t", Map.of())).block();
+    assertTrue(capturedMeta.get().isEmpty());
+
+    McpAsyncServerExchange throwingSession = mock(McpAsyncServerExchange.class);
+    when(throwingSession.sessionId()).thenThrow(new IllegalStateException("no transport"));
+    McpSchema.CallToolResult res =
+        handler.apply(throwingSession, new McpSchema.CallToolRequest("t", Map.of())).block();
+    assertFalse(res.isError());
+    assertTrue(capturedMeta.get().isEmpty());
+  }
+
+  @Test
+  void shouldRejectNullSpecificationWhenDecoratingAsync() {
+    EvaluateToolInvocationUseCase allow = ctx -> new ChainVerdict(new Allow(), List.of());
+    AgentIdResolver resolver = AgentIdResolver.clientInfoName();
+    assertThrows(
+        NullPointerException.class,
+        () ->
+            GuardrailToolDecorator.decorateAsync(
+                null, allow, PASS_THROUGH, resolver, FIXED_CLOCK, null));
+  }
+}

@@ -26,14 +26,17 @@ import io.github.tikyparkinson.mcpguardrails.toolintegrity.application.port.out.
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.BaselineEstablished;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.Match;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.Mismatch;
+import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.PoisonedDefinition;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.ToolDefinition;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
 /**
  * Anti tool-poisoning guardrail: verifies the invoked tool's current definition against its TOFU
- * baseline. A drifted definition without explicit approval is an attack signature — default action
- * is DENY. Runs early (order -50): trusting the tool itself precedes any decision about the agent.
+ * baseline and rejects poisoned first-use definitions before they become trusted. A drifted or
+ * poisoned definition without explicit approval is an attack signature — default action is DENY.
+ * Runs early (order -50): trusting the tool itself precedes any decision about the agent.
  */
 public final class ToolIntegrityGuardrail implements Guardrail {
 
@@ -43,16 +46,28 @@ public final class ToolIntegrityGuardrail implements Guardrail {
   private final ToolDefinitionCatalogPort catalog;
   private final MismatchAction onMismatch;
   private final UnknownDefinitionAction onUnknownDefinition;
+  private final PoisonedDefinitionAction onPoisonedDefinition;
 
   public ToolIntegrityGuardrail(
       VerifyToolIntegrityUseCase verify,
       ToolDefinitionCatalogPort catalog,
       MismatchAction onMismatch,
       UnknownDefinitionAction onUnknownDefinition) {
+    this(verify, catalog, onMismatch, onUnknownDefinition, PoisonedDefinitionAction.DENY);
+  }
+
+  public ToolIntegrityGuardrail(
+      VerifyToolIntegrityUseCase verify,
+      ToolDefinitionCatalogPort catalog,
+      MismatchAction onMismatch,
+      UnknownDefinitionAction onUnknownDefinition,
+      PoisonedDefinitionAction onPoisonedDefinition) {
     this.verify = Objects.requireNonNull(verify, "verify");
     this.catalog = Objects.requireNonNull(catalog, "catalog");
     this.onMismatch = Objects.requireNonNull(onMismatch, "onMismatch");
     this.onUnknownDefinition = Objects.requireNonNull(onUnknownDefinition, "onUnknownDefinition");
+    this.onPoisonedDefinition =
+        Objects.requireNonNull(onPoisonedDefinition, "onPoisonedDefinition");
   }
 
   @Override
@@ -77,6 +92,20 @@ public final class ToolIntegrityGuardrail implements Guardrail {
       case Match _ -> new Allow();
       case Mismatch(var expected, var actual) ->
           mismatchDecision(toolName, expected.shortForm(), actual.shortForm());
+      case PoisonedDefinition(var actual, var rules) ->
+          poisonedDecision(toolName, actual.shortForm(), rules);
+    };
+  }
+
+  private GuardrailDecision poisonedDecision(
+      String toolName, String actual, List<String> matchedRules) {
+    String reason =
+        "tool '%s' definition matched poisoning indicators (%s, fingerprint %s); "
+                .formatted(toolName, String.join(", ", matchedRules), actual)
+            + "review and approve the baseline explicitly to proceed";
+    return switch (onPoisonedDefinition) {
+      case DENY -> new Deny(reason);
+      case ESCALATE -> new Escalate(reason);
     };
   }
 

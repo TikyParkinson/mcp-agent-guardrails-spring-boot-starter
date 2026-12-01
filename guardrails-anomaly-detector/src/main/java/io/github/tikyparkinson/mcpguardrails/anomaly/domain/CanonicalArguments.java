@@ -53,36 +53,44 @@ public final class CanonicalArguments {
 
   private static void renderValue(StringBuilder out, Object value, int depth) {
     if (depth > MAX_DEPTH) {
-      out.append('…');
+      out.append("T:…;");
       return;
     }
     switch (value) {
       case Map<?, ?> map -> renderMap(out, map, depth);
       case List<?> list -> renderList(out, list, depth);
-      case null -> out.append("null");
-      default -> out.append(value);
+      case String text -> renderString(out, text);
+      case null -> out.append("N:null;");
+      default -> renderScalar(out, value);
     }
+  }
+
+  private static void renderString(StringBuilder out, String text) {
+    out.append('S').append(text.length()).append(':').append(text).append(';');
+  }
+
+  private static void renderScalar(StringBuilder out, Object value) {
+    String rendered = String.valueOf(value);
+    out.append('V').append(rendered.length()).append(':').append(rendered).append(';');
   }
 
   private static void renderMap(StringBuilder out, Map<?, ?> map, int depth) {
     TreeMap<String, Object> sorted = new TreeMap<>();
     map.forEach((key, mapValue) -> sorted.put(String.valueOf(key), mapValue));
-    out.append('{');
+    out.append('M').append(sorted.size()).append(":{");
     sorted.forEach(
         (key, mapValue) -> {
-          out.append(key).append(':');
+          renderString(out, key);
           renderValue(out, mapValue, depth + 1);
-          out.append(';');
         });
-    out.append('}');
+    out.append("};");
   }
 
   private static void renderList(StringBuilder out, List<?> list, int depth) {
-    out.append('[');
+    out.append('L').append(list.size()).append(":[");
     for (Object element : list) {
       renderValue(out, element, depth + 1);
-      out.append(';');
     }
-    out.append(']');
+    out.append("];");
   }
 }

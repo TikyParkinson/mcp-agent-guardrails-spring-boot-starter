@@ -32,9 +32,9 @@ Our primary goals are:
 | [guardrails-core](guardrails-core) | Shared model, `Guardrail` and `ResultGuardrail` SPIs, inbound and outbound chains, and the MCP tool-call interceptor |
 | [guardrails-audit](guardrails-audit) | Audit trail of every invocation, every guardrail decision, both chains and every human approval |
 | [guardrails-authz](guardrails-authz) | Declarative agent→tool authorization policy (first-match-wins rules) |
-| [guardrails-injection-guard](guardrails-injection-guard) | Rule-based prompt-injection detection over tool arguments |
+| [guardrails-injection-guard](guardrails-injection-guard) | Rule-based prompt-injection detection over tool arguments and indirect prompt-injection inspection over tool results |
 | [guardrails-ratelimit](guardrails-ratelimit) | Fixed-window rate limiting per (agent, tool) pair |
-| [guardrails-tool-integrity](guardrails-tool-integrity) | Trust-on-first-use fingerprint of each tool definition, blocking tool-poisoning rug-pulls |
+| [guardrails-tool-integrity](guardrails-tool-integrity) | Pre-TOFU tool-poisoning scan + trust-on-first-use fingerprint of each tool definition, blocking poisoned tools and rug-pulls |
 | [guardrails-credential-leak-guard](guardrails-credential-leak-guard) | Detects credentials in tool arguments and redacts the ones a tool returns |
 | [guardrails-egress-control](guardrails-egress-control) | Allowlist of outbound destinations for tools with network capability, empty by default |
 | [guardrails-anomaly-detector](guardrails-anomaly-detector) | Escalates an agent whose recent history looks like a loop or a sweep across tools it never used |
@@ -54,8 +54,19 @@ Add the starter — that is all it takes:
 </dependency>
 ```
 
-Any `SyncToolSpecification` bean in your MCP server is decorated automatically; you do not change
-how you register tools. A denied call returns an `isError` MCP result and the tool never runs.
+Any `SyncToolSpecification` or `AsyncToolSpecification` bean (including `List` beans of either)
+in your MCP server is decorated automatically; you do not change how you register tools. A denied
+call returns an `isError` MCP result and the tool never runs.
+
+### Authenticating agent identity in production
+
+By default, `AgentIdResolver` reads the client-declared `clientInfo.name` from the MCP handshake,
+which works out of the box for local/single-client setups but can be spoofed by untrusted clients.
+In multi-client deployments where `authz`, `ratelimit` or `anomaly-detector` depend on agent
+identity, publish your own `AgentIdResolver` bean — for example
+`AgentIdResolver.fromTransportContext("auth.subject")` backed by a Spring Security / OAuth2 / mTLS
+transport filter. The starter logs a start-up warning when the default resolver is paired with
+identity-dependent guardrails.
 
 ### Out of the box
 
@@ -86,12 +97,17 @@ mcp:
         - { agent: "prod-agent", tool: "*",             effect: ALLOW }
         - { agent: "*",          tool: "drop_database", effect: ESCALATE }
 
-    tool-integrity:               # trust on first use; blocks rug-pulls
+    tool-integrity:               # pre-TOFU poisoning scan + rug-pull detection
       on-mismatch: DENY
       on-unknown-definition: ALLOW
+      scan-on-first-use: true
+      on-poisoned-definition: DENY
 
-    injection-guard:              # prompt injection in tool arguments
+    injection-guard:              # prompt injection in tool arguments and results
       built-in-rules-enabled: true
+      scan-results: true
+      on-result-injection: BLOCK
+      result-min-severity: MALICIOUS
 
     credential-leak:              # secrets in arguments, and in what tools return
       on-confirmed-input: DENY
@@ -145,8 +161,9 @@ audit → tool-integrity → authz → injection-guard → credential-leak
 `audit` runs first so a denied call is still recorded; `ratelimit` runs last so a call rejected
 earlier does not consume quota. Verdicts combine as `Deny > Escalate > Allow`.
 
-After the tool returns, a second chain inspects the response — today `credential-leak` redacts
-secrets the tool put in its own output.
+After the tool returns, a second chain inspects the response — `credential-leak` redacts
+secrets (including Base64/Base64URL payloads and printable `BlobResourceContents`) and
+`injection-guard` blocks or quarantines indirect prompt injection returned by tools.
 
 ### Escalation needs somewhere to go
 

@@ -15,7 +15,7 @@
  */
 package io.github.tikyparkinson.mcpguardrails.ratelimit.adapter.in.chain;
 
-import io.github.tikyparkinson.mcpguardrails.core.application.port.out.Guardrail;
+import io.github.tikyparkinson.mcpguardrails.core.application.port.out.StatefulGuardrail;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Deny;
 import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailDecision;
@@ -32,7 +32,7 @@ import java.util.Objects;
  * guardrail module, and auditing happens once for the whole chain in {@code spring-boot-starter}.
  * The counts that used to travel in the audit detail are in the denial reason instead.
  */
-public final class RateLimitGuardrail implements Guardrail {
+public final class RateLimitGuardrail implements StatefulGuardrail {
 
   public static final String GUARDRAIL_NAME = "ratelimit";
 

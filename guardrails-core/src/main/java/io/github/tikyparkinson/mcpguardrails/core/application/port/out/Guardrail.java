@@ -15,8 +15,12 @@
  */
 package io.github.tikyparkinson.mcpguardrails.core.application.port.out;
 
+import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
+import io.github.tikyparkinson.mcpguardrails.core.domain.DecisionCombiner;
 import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailDecision;
+import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailEvaluation;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
+import java.util.List;
 
 /**
  * SPI implemented by each guardrail feature module (audit, authz, injection-guard, ratelimit).
@@ -34,6 +38,33 @@ public interface Guardrail {
     return 0;
   }
 
+  /**
+   * Whether this guardrail skips evaluation when an earlier guardrail in the chain already returned
+   * {@code Deny}. Stateful guardrails (such as rate limiting, session correlation or anomaly
+   * history) override this to return {@code true} so denied invocations do not mutate quotas or
+   * session state.
+   */
+  default boolean skipAfterDeny() {
+    return false;
+  }
+
   /** Evaluates the invocation context. Never returns null. */
   GuardrailDecision evaluate(ToolInvocationContext context);
+
+  /**
+   * Evaluates the invocation with read-only visibility of decisions already made by earlier
+   * guardrails in the chain.
+   *
+   * <p>When {@link #skipAfterDeny()} is {@code true} and an earlier guardrail already denied the
+   * invocation, returns a skipped {@link Allow} without invoking {@link
+   * #evaluate(ToolInvocationContext)}. Otherwise delegates directly so existing guardrails remain
+   * source- and behaviour-compatible.
+   */
+  default GuardrailDecision evaluate(
+      ToolInvocationContext context, List<GuardrailEvaluation> priorEvaluations) {
+    if (skipAfterDeny() && DecisionCombiner.hasDeny(priorEvaluations)) {
+      return new Allow("skipped: invocation already denied by an earlier guardrail");
+    }
+    return evaluate(context);
+  }
 }

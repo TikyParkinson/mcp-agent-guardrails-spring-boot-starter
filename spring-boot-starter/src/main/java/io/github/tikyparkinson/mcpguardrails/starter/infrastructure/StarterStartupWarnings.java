@@ -17,6 +17,7 @@ package io.github.tikyparkinson.mcpguardrails.starter.infrastructure;
 
 import io.github.tikyparkinson.mcpguardrails.authz.domain.PermissionEffect;
 import io.github.tikyparkinson.mcpguardrails.authz.infrastructure.GuardrailsAuthzProperties;
+import io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp.AgentIdResolver;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.out.EscalationResolver;
 import java.util.ArrayList;
 import java.util.List;
@@ -70,6 +71,37 @@ public final class StarterStartupWarnings {
           "authz is enabled with default-effect=ALLOW and no rules under"
               + " mcp.guardrails.authz.rules, so every tool call is permitted. Set"
               + " default-effect=DENY with explicit allow rules for production deployments.");
+    }
+    return List.copyOf(warnings);
+  }
+
+  /**
+   * Warnings for the given wiring, including escalation, permissive-authz and unauthenticated
+   * agent-identity checks.
+   *
+   * @param escalationResolver the resolver in the context, or {@code null} when there is none
+   * @param escalatingGuardrails names of guardrails that can return {@code Escalate}
+   * @param authzProperties active authz properties, or {@code null} when authz is absent
+   * @param agentIdResolver active agent identifier resolver, or {@code null} when absent
+   * @param identityDependentGuardrails names of registered guardrails that rely on {@code agentId}
+   */
+  public static List<String> of(
+      EscalationResolver escalationResolver,
+      List<String> escalatingGuardrails,
+      GuardrailsAuthzProperties authzProperties,
+      AgentIdResolver agentIdResolver,
+      List<String> identityDependentGuardrails) {
+    Objects.requireNonNull(identityDependentGuardrails, "identityDependentGuardrails");
+    List<String> warnings =
+        new ArrayList<>(of(escalationResolver, escalatingGuardrails, authzProperties));
+    if (AgentIdResolver.isClientInfoDefault(agentIdResolver)
+        && !identityDependentGuardrails.isEmpty()) {
+      warnings.add(
+          "AgentIdResolver defaults to clientInfo.name (self-declared by the MCP client) while %s"
+                  .formatted(String.join(", ", identityDependentGuardrails))
+              + " depend on agent identity. Publish a custom AgentIdResolver bean (for example"
+              + " AgentIdResolver.fromTransportContext(...) backed by Spring Security / OAuth2 /"
+              + " mTLS) in multi-client deployments.");
     }
     return List.copyOf(warnings);
   }

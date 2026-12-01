@@ -34,8 +34,13 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,6 +70,9 @@ public final class GuardedToolCallHandler
    * literal itself would turn a typo into a silent miss.
    */
   public static final String SESSION_ID = "mcp.sessionId";
+
+  /** Ceiling on Base64 blob size decoded for printable-text inspection. */
+  private static final int MAX_BLOB_DECODE_LENGTH = 64 * 1024;
 
   private static final EvaluateToolResultUseCase NO_OUTBOUND_GUARDRAILS =
       context -> new ResultVerdict(new PassThrough(), List.of());
@@ -152,13 +160,10 @@ public final class GuardedToolCallHandler
     };
   }
 
-  /**
-   * Never lets a failing resolver turn into permission: an approval channel that is down or
-   * misbehaving must close the door, not open it. Same rule as {@code GuardrailChain.safeEvaluate}.
-   */
-  private EscalationOutcome safeResolve(ToolInvocationContext context, ChainVerdict verdict) {
+  static EscalationOutcome safeResolve(
+      EscalationResolver resolver, ToolInvocationContext context, ChainVerdict verdict) {
     try {
-      EscalationOutcome outcome = escalationResolver.resolve(context, verdict);
+      EscalationOutcome outcome = resolver.resolve(context, verdict);
       return outcome == null
           ? new RejectedExecution("approval resolver returned no outcome")
           : outcome;
@@ -167,17 +172,27 @@ public final class GuardedToolCallHandler
     }
   }
 
-  private McpSchema.CallToolResult guardedDelegate(
-      McpSyncServerExchange exchange,
-      McpSchema.CallToolRequest request,
-      ToolInvocationContext invocation) {
-    McpSchema.CallToolResult result = delegate.apply(exchange, request);
+  private EscalationOutcome safeResolve(ToolInvocationContext context, ChainVerdict verdict) {
+    return safeResolve(escalationResolver, context, verdict);
+  }
+
+  static McpSchema.CallToolResult applyOutbound(
+      McpSchema.CallToolResult result,
+      ToolInvocationContext invocation,
+      EvaluateToolResultUseCase resultUseCase) {
     ToolResultContext resultContext = toResultContext(result, invocation);
     return switch (resultUseCase.evaluate(resultContext).finalDecision()) {
       case PassThrough _ -> result;
       case Redact(List<String> sanitized, _) -> redacted(result, sanitized);
       case Block(String reason) -> errorResult("Tool result blocked by guardrails: " + reason);
     };
+  }
+
+  private McpSchema.CallToolResult guardedDelegate(
+      McpSyncServerExchange exchange,
+      McpSchema.CallToolRequest request,
+      ToolInvocationContext invocation) {
+    return applyOutbound(delegate.apply(exchange, request), invocation, resultUseCase);
   }
 
   private ToolInvocationContext toContext(
@@ -225,9 +240,9 @@ public final class GuardedToolCallHandler
   }
 
   /**
-   * Every redactable text of the result, in order: the text of each {@code TextContent} and of each
-   * {@code EmbeddedResource} carrying textual contents. A tool returning a file as an embedded
-   * resource is a first-class leak channel, so it must be inspectable too.
+   * Every redactable text of the result, in order: the text of each {@code TextContent}, each
+   * {@code EmbeddedResource} carrying {@code TextResourceContents}, and any {@code
+   * BlobResourceContents} whose Base64 payload decodes to bounded printable UTF-8 text.
    */
   private static List<String> textContents(McpSchema.CallToolResult result) {
     return result.content().stream()
@@ -240,11 +255,46 @@ public final class GuardedToolCallHandler
     return switch (content) {
       case McpSchema.TextContent text -> Optional.ofNullable(text.text());
       case McpSchema.EmbeddedResource embedded ->
-          embedded.resource() instanceof McpSchema.TextResourceContents textual
-              ? Optional.ofNullable(textual.text())
-              : Optional.empty();
+          switch (embedded.resource()) {
+            case McpSchema.TextResourceContents textual -> Optional.ofNullable(textual.text());
+            case McpSchema.BlobResourceContents blob -> decodePrintableBlob(blob.blob());
+            default -> Optional.empty();
+          };
       default -> Optional.empty();
     };
+  }
+
+  private static Optional<String> decodePrintableBlob(String blob) {
+    if (blob.length() > MAX_BLOB_DECODE_LENGTH) {
+      return Optional.empty();
+    }
+    String candidate = blob.strip();
+    if (candidate.isEmpty()) {
+      return Optional.empty();
+    }
+    try {
+      byte[] bytes = Base64.getMimeDecoder().decode(candidate);
+      String decoded =
+          StandardCharsets.UTF_8
+              .newDecoder()
+              .onMalformedInput(CodingErrorAction.REPORT)
+              .onUnmappableCharacter(CodingErrorAction.REPORT)
+              .decode(ByteBuffer.wrap(bytes))
+              .toString();
+      return !decoded.isEmpty() && isPrintable(decoded) ? Optional.of(decoded) : Optional.empty();
+    } catch (IllegalArgumentException | CharacterCodingException _) {
+      return Optional.empty();
+    }
+  }
+
+  private static boolean isPrintable(String text) {
+    return text.chars()
+        .noneMatch(
+            cp ->
+                Character.getType(cp) == Character.CONTROL
+                    && cp != '\n'
+                    && cp != '\r'
+                    && cp != '\t');
   }
 
   /** Structured content is exposed read-only so guardrails can scan it; it is never rewritten. */
@@ -284,15 +334,23 @@ public final class GuardedToolCallHandler
       return new McpSchema.TextContent(original.annotations(), text, original.meta());
     }
     McpSchema.EmbeddedResource embedded = (McpSchema.EmbeddedResource) content;
-    McpSchema.TextResourceContents original = (McpSchema.TextResourceContents) embedded.resource();
+    if (embedded.resource() instanceof McpSchema.TextResourceContents original) {
+      return new McpSchema.EmbeddedResource(
+          embedded.annotations(),
+          new McpSchema.TextResourceContents(
+              original.uri(), original.mimeType(), text, original.meta()),
+          embedded.meta());
+    }
+    McpSchema.BlobResourceContents original = (McpSchema.BlobResourceContents) embedded.resource();
+    String reencoded = Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8));
     return new McpSchema.EmbeddedResource(
         embedded.annotations(),
-        new McpSchema.TextResourceContents(
-            original.uri(), original.mimeType(), text, original.meta()),
+        new McpSchema.BlobResourceContents(
+            original.uri(), original.mimeType(), reencoded, original.meta()),
         embedded.meta());
   }
 
-  private static McpSchema.CallToolResult errorResult(String message) {
+  static McpSchema.CallToolResult errorResult(String message) {
     return McpSchema.CallToolResult.builder().isError(true).addTextContent(message).build();
   }
 }

@@ -61,8 +61,8 @@ class CanonicalArgumentsTest {
     // when rendered
     String rendered = CanonicalArguments.of(arguments);
 
-    // then both the nested map and the list appear
-    assertEquals("{items:[1;2;];outer:{inner:value;};}", rendered);
+    // then both the nested map and the list appear with unambiguous type and length prefixes
+    assertEquals("M2:{S5:items;L2:[V1:1;V1:2;];S5:outer;M1:{S5:inner;S5:value;};};", rendered);
   }
 
   @Test
@@ -72,8 +72,19 @@ class CanonicalArgumentsTest {
     arguments.put("maybe", null);
 
     // when rendered
-    // then the absence is rendered rather than skipped, so it cannot be confused with an empty map
-    assertEquals("{maybe:null;}", CanonicalArguments.of(arguments));
+    // then the absence is rendered rather than skipped, and distinguished from the string "null"
+    assertEquals("M1:{S5:maybe;N:null;};", CanonicalArguments.of(arguments));
+    assertNotEquals(
+        CanonicalArguments.of(arguments), CanonicalArguments.of(Map.of("maybe", "null")));
+  }
+
+  @Test
+  void shouldNotCollideWhenValuesContainDelimitersOrDifferInType() {
+    // given: distinct argument structures that would collide without length prefixing (M-04)
+    assertNotEquals(
+        CanonicalArguments.of(Map.of("a", "1;b:2")),
+        CanonicalArguments.of(Map.of("a", "1", "b", "2")));
+    assertNotEquals(CanonicalArguments.of(Map.of("n", 1)), CanonicalArguments.of(Map.of("n", "1")));
   }
 
   @Test
@@ -81,8 +92,12 @@ class CanonicalArgumentsTest {
     // given no arguments
     // when rendered
     // then the result is still a valid canonical form
-    assertEquals("{}", CanonicalArguments.of(Map.of()));
+    assertEquals("M0:{};", CanonicalArguments.of(Map.of()));
   }
+
+  private static final String COLLAPSED_DEEP_RENDERING =
+      "M1:{S4:root;M1:{S1:k;M1:{S1:k;M1:{S1:k;M1:{S1:k;"
+          + "M1:{S1:k;M1:{S1:k;M1:{S1:k;T:…;};};};};};};};};";
 
   @Test
   void shouldCollapseValuesDeeperThanTheMaximumDepth() {
@@ -92,9 +107,9 @@ class CanonicalArgumentsTest {
     // when rendered
     String rendered = CanonicalArguments.of(arguments);
 
-    // then it collapses to an ellipsis instead of being rendered in full
-    assertTrue(rendered.contains("…"), rendered);
-    assertEquals("{root:{k:{k:{k:{k:{k:{k:{k:…;};};};};};};};}", rendered);
+    // then it collapses to a depth-truncation marker instead of being rendered in full
+    assertTrue(rendered.contains("T:…;"), rendered);
+    assertEquals(COLLAPSED_DEEP_RENDERING, rendered);
   }
 
   @Test
@@ -109,7 +124,7 @@ class CanonicalArgumentsTest {
     // when rendered
     // then the depth bound cuts the recursion: a StackOverflowError is an Error, which the chain's
     // safeEvaluate does not catch, so it would take the whole invocation down
-    assertEquals("{root:{k:{k:{k:{k:{k:{k:{k:…;};};};};};};};}", CanonicalArguments.of(arguments));
+    assertEquals(COLLAPSED_DEEP_RENDERING, CanonicalArguments.of(arguments));
   }
 
   @Test

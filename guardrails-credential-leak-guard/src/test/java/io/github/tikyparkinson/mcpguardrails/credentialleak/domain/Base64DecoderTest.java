@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -129,9 +130,103 @@ class Base64DecoderTest {
   }
 
   @Test
+  void shouldDecodeBase64UrlPayloadsWithAndWithoutPadding() {
+    // given a payload whose Base64URL form uses '-' and '_' (M-05)
+    String payload = "???>>>secret=" + SECRET + ">>>???";
+    String urlEncoded =
+        Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(payload.getBytes(StandardCharsets.UTF_8));
+    assertTrue(urlEncoded.contains("-") || urlEncoded.contains("_"));
+
+    // when / then
+    assertEquals(Optional.of(payload), Base64Decoder.decode(urlEncoded));
+  }
+
+  @Test
+  void shouldRejectDecodedBytesThatAreNotValidUtf8() {
+    // given valid Base64 of non-UTF-8 raw bytes (0xff, 0xfe)
+    String invalidUtf8 =
+        Base64.getEncoder()
+            .encodeToString(
+                new byte[] {
+                  (byte) 0xFF,
+                  (byte) 0xFE,
+                  (byte) 0x80,
+                  (byte) 0x81,
+                  (byte) 0xFF,
+                  (byte) 0xFE,
+                  (byte) 0x80,
+                  (byte) 0x81,
+                  (byte) 0xFF,
+                  (byte) 0xFE,
+                  (byte) 0x80,
+                  (byte) 0x81
+                });
+
+    // when / then: strict UTF-8 decoding rejects random binary noise
+    assertTrue(Base64Decoder.decode(invalidUtf8).isEmpty());
+  }
+
+  @Test
+  void shouldFindEmbeddedStandardAndUrlBase64SpansInsideLargerText() {
+    // given text carrying both a data-URI Base64 secret and a query Base64URL secret (M-05)
+    String std = encode("openai_key=" + SECRET);
+    String urlPayload = "???>>>token=" + SECRET + ">>>???";
+    String url =
+        Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(urlPayload.getBytes(StandardCharsets.UTF_8));
+    String text = "Header data:text/plain;base64," + std + " and payload=" + url + " (end)";
+
+    // when
+    List<Base64Decoder.DecodedSpan> spans = Base64Decoder.findEmbedded(text);
+
+    // then
+    assertEquals(2, spans.size());
+    assertEquals("openai_key=" + SECRET, spans.get(0).decodedText());
+    assertEquals(std, text.substring(spans.get(0).start(), spans.get(0).end()));
+    assertEquals(urlPayload, spans.get(1).decodedText());
+    assertEquals(url, text.substring(spans.get(1).start(), spans.get(1).end()));
+  }
+
+  @Test
+  void shouldReturnWholeSpanWithOriginalOffsetsWhenEntireStringIsBase64WithWhitespace() {
+    // given
+    String encoded = encode("openai_key=" + SECRET);
+    String padded = "  " + encoded + "\n";
+
+    // when
+    List<Base64Decoder.DecodedSpan> spans = Base64Decoder.findEmbedded(padded);
+
+    // then
+    assertEquals(1, spans.size());
+    assertEquals(2, spans.getFirst().start());
+    assertEquals(2 + encoded.length(), spans.getFirst().end());
+    assertEquals("openai_key=" + SECRET, spans.getFirst().decodedText());
+  }
+
+  @Test
+  void shouldBoundEmbeddedCandidateScanningToPreventCpuExhaustion() {
+    // given more embedded Base64 tokens than MAX_EMBEDDED_CANDIDATES
+    String token = encode("harmless-chunk-01");
+    StringBuilder text = new StringBuilder();
+    for (int i = 0; i < Base64Decoder.MAX_EMBEDDED_CANDIDATES + 20; i++) {
+      text.append(' ').append(token);
+    }
+
+    // when
+    List<Base64Decoder.DecodedSpan> spans = Base64Decoder.findEmbedded(text.toString());
+
+    // then: bounded at MAX_EMBEDDED_CANDIDATES
+    assertEquals(Base64Decoder.MAX_EMBEDDED_CANDIDATES, spans.size());
+  }
+
+  @Test
   void shouldRejectNullWhenDecoding() {
     // given / when / then
     assertThrows(NullPointerException.class, () -> Base64Decoder.decode(null));
+    assertThrows(NullPointerException.class, () -> Base64Decoder.findEmbedded(null));
   }
 
   private static String encode(String text) {

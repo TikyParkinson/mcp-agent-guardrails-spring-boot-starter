@@ -16,11 +16,18 @@
 package io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
+import io.modelcontextprotocol.common.McpTransportContext;
+import io.modelcontextprotocol.server.McpAsyncServerExchange;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class AgentIdResolverTest {
@@ -71,5 +78,83 @@ class AgentIdResolverTest {
   void shouldResolveUnknownWhenExchangeIsNull() {
     // given / when / then
     assertEquals("unknown", AgentIdResolver.clientInfoName().resolve(null).value());
+  }
+
+  @Test
+  void shouldDelegateAsyncResolutionToCustomLambdaWithoutFallingBackToClientInfo() {
+    // given: a custom lambda resolver reading an authenticated principal (H-03 + H-04)
+    AgentIdResolver custom =
+        ex -> new AgentId(ex == null ? "anon" : String.valueOf(ex.transportContext().get("sub")));
+    McpAsyncServerExchange asyncExchange = mock(McpAsyncServerExchange.class);
+    when(asyncExchange.getClientInfo()).thenReturn(new McpSchema.Implementation("spoofed", "1"));
+    when(asyncExchange.transportContext())
+        .thenReturn(McpTransportContext.create(Map.of("sub", "real-principal")));
+
+    // when / then: async call invokes the custom lambda, never spoofable clientInfo.name
+    assertEquals("real-principal", custom.resolveAsync(asyncExchange).value());
+    assertEquals("anon", custom.resolveAsync(null).value());
+  }
+
+  @Test
+  void shouldResolveAsyncClientInfoByDefault() {
+    // given
+    McpAsyncServerExchange asyncExchange = mock(McpAsyncServerExchange.class);
+    when(asyncExchange.getClientInfo()).thenReturn(new McpSchema.Implementation("async-bot", "1"));
+
+    // when / then
+    assertEquals("async-bot", AgentIdResolver.clientInfoName().resolveAsync(asyncExchange).value());
+    assertEquals("unknown", AgentIdResolver.clientInfoName().resolveAsync(null).value());
+  }
+
+  @Test
+  void shouldDistinguishClientInfoDefaultFromCustomResolvers() {
+    // given / when / then
+    assertTrue(AgentIdResolver.isClientInfoDefault(AgentIdResolver.clientInfoName()));
+    assertFalse(AgentIdResolver.isClientInfoDefault(AgentIdResolver.fromTransportContext("sub")));
+    assertFalse(AgentIdResolver.isClientInfoDefault(null));
+  }
+
+  @Test
+  void shouldResolveAuthenticatedPrincipalFromTransportContextForSyncAndAsync() {
+    // given: transport context populated by an authenticated filter (H-03)
+    AgentIdResolver resolver = AgentIdResolver.fromTransportContext("auth.subject");
+    McpTransportContext context = McpTransportContext.create(Map.of("auth.subject", " svc-agent "));
+
+    McpSyncServerExchange syncExchange = mock(McpSyncServerExchange.class);
+    when(syncExchange.transportContext()).thenReturn(context);
+    McpAsyncServerExchange asyncExchange = mock(McpAsyncServerExchange.class);
+    when(asyncExchange.transportContext()).thenReturn(context);
+
+    // when / then
+    assertEquals("svc-agent", resolver.resolve(syncExchange).value());
+    assertEquals("svc-agent", resolver.resolveAsync(asyncExchange).value());
+  }
+
+  @Test
+  void shouldFallBackToUnknownWhenTransportContextPrincipalIsMissingOrInvalid() {
+    // given
+    AgentIdResolver resolver = AgentIdResolver.fromTransportContext("auth.subject");
+    McpSyncServerExchange noCtx = mock(McpSyncServerExchange.class);
+    when(noCtx.transportContext()).thenReturn(null);
+    McpSyncServerExchange blankValue = mock(McpSyncServerExchange.class);
+    when(blankValue.transportContext())
+        .thenReturn(McpTransportContext.create(Map.of("auth.subject", "   ")));
+    McpSyncServerExchange nonString = mock(McpSyncServerExchange.class);
+    when(nonString.transportContext())
+        .thenReturn(McpTransportContext.create(Map.of("auth.subject", 42)));
+
+    // when / then
+    assertEquals("unknown", resolver.resolve(null).value());
+    assertEquals("unknown", resolver.resolveAsync(null).value());
+    assertEquals("unknown", resolver.resolve(noCtx).value());
+    assertEquals("unknown", resolver.resolve(blankValue).value());
+    assertEquals("unknown", resolver.resolve(nonString).value());
+  }
+
+  @Test
+  void shouldRejectNullOrBlankTransportContextKey() {
+    // given / when / then
+    assertThrows(NullPointerException.class, () -> AgentIdResolver.fromTransportContext(null));
+    assertThrows(IllegalArgumentException.class, () -> AgentIdResolver.fromTransportContext("  "));
   }
 }

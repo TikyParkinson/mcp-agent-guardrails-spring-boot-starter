@@ -24,6 +24,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp.GuardedToolCallHandler;
@@ -32,6 +33,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Deny;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
 import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailDecision;
+import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailEvaluation;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.trifecta.application.port.in.AssessTrifectaUseCase;
@@ -40,6 +42,7 @@ import io.github.tikyparkinson.mcpguardrails.trifecta.domain.SessionId;
 import io.github.tikyparkinson.mcpguardrails.trifecta.domain.TrifectaComplete;
 import io.github.tikyparkinson.mcpguardrails.trifecta.domain.TrifectaIncomplete;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -176,6 +179,34 @@ class TrifectaGuardrailTest {
 
     // then session expiry measures from when the call happened, not from a second clock read here
     verify(useCase).assess(any(), any(), eq(NOW));
+  }
+
+  @Test
+  void shouldSkipAccumulatingSessionCapabilitiesWhenAnEarlierGuardrailAlreadyDenied() {
+    // given: an earlier guardrail already denied this call (M-02)
+    List<GuardrailEvaluation> prior = List.of(new GuardrailEvaluation("authz", new Deny("no")));
+
+    // when
+    GuardrailDecision decision = guardrail.evaluate(context("send_email", "sess-A"), prior);
+
+    // then: denied calls do not poison session capabilities
+    assertInstanceOf(Allow.class, decision);
+    verifyNoInteractions(useCase);
+  }
+
+  @Test
+  void shouldEvaluateNormallyWhenNoPriorGuardrailDenied() {
+    // given
+    when(useCase.assess(any(), any(), any()))
+        .thenReturn(new TrifectaIncomplete(Set.of(Capability.PRIVATE_DATA)));
+
+    // when / then
+    assertInstanceOf(
+        Allow.class,
+        guardrail.evaluate(
+            context("read_customer", "sess-A"),
+            List.of(new GuardrailEvaluation("authz", new Allow()))));
+    verify(useCase).assess(SessionId.ofMcpSession("sess-A"), "read_customer", NOW);
   }
 
   @Test

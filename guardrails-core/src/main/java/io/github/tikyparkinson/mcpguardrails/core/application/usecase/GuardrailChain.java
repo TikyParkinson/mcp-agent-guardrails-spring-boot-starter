@@ -50,15 +50,18 @@ public final class GuardrailChain implements EvaluateToolInvocationUseCase {
     Objects.requireNonNull(context, "context");
     List<GuardrailEvaluation> evaluations = new ArrayList<>(guardrails.size());
     for (Guardrail guardrail : guardrails) {
-      evaluations.add(new GuardrailEvaluation(guardrail.name(), safeEvaluate(guardrail, context)));
+      List<GuardrailEvaluation> prior = List.copyOf(evaluations);
+      evaluations.add(
+          new GuardrailEvaluation(guardrail.name(), safeEvaluate(guardrail, context, prior)));
     }
     return new ChainVerdict(DecisionCombiner.combine(evaluations), evaluations);
   }
 
-  private static GuardrailDecision safeEvaluate(Guardrail guardrail, ToolInvocationContext ctx) {
+  private static GuardrailDecision safeEvaluate(
+      Guardrail guardrail, ToolInvocationContext ctx, List<GuardrailEvaluation> prior) {
     try {
       return Objects.requireNonNull(
-          guardrail.evaluate(ctx), () -> "guardrail " + guardrail.name() + " returned null");
+          guardrail.evaluate(ctx, prior), () -> "guardrail " + guardrail.name() + " returned null");
     } catch (RuntimeException e) {
       return new Deny("guardrail " + guardrail.name() + " failed: " + e.getClass().getSimpleName());
     }

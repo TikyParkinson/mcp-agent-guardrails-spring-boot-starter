@@ -15,7 +15,7 @@
  */
 package io.github.tikyparkinson.mcpguardrails.trifecta.adapter.in.chain;
 
-import io.github.tikyparkinson.mcpguardrails.core.application.port.out.Guardrail;
+import io.github.tikyparkinson.mcpguardrails.core.application.port.out.StatefulGuardrail;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
 import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailDecision;
@@ -42,7 +42,7 @@ import java.util.stream.Stream;
  * replies by email — so denying would break the product. Escalating puts a person in front of it,
  * and {@code approval-gate} turns that into a real pause.
  */
-public final class TrifectaGuardrail implements Guardrail {
+public final class TrifectaGuardrail implements StatefulGuardrail {
 
   public static final String GUARDRAIL_NAME = "trifecta-correlator";
 

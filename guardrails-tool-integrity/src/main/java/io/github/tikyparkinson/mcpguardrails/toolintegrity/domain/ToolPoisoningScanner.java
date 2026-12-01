@@ -166,36 +166,36 @@ public final class ToolPoisoningScanner {
         }
       }
     }
-  }
 
-  private static boolean containsHiddenUnicodeControl(String text) {
-    int index = 0;
-    while (index < text.length()) {
-      int cp = text.codePointAt(index);
-      if (isHiddenControl(cp)) {
-        return true;
+    private static boolean containsHiddenUnicodeControl(String text) {
+      int index = 0;
+      while (index < text.length()) {
+        int cp = text.codePointAt(index);
+        if (isHiddenControl(cp)) {
+          return true;
+        }
+        index += Character.charCount(cp);
       }
-      index += Character.charCount(cp);
+      return false;
     }
-    return false;
-  }
 
-  private static boolean isHiddenControl(int cp) {
-    return (cp >= UNICODE_TAG_START && cp <= UNICODE_TAG_END)
-        || (cp >= BIDI_EMBED_START && cp <= BIDI_EMBED_END)
-        || (cp >= BIDI_ISOLATE_START && cp <= BIDI_ISOLATE_END);
-  }
+    private static boolean isHiddenControl(int cp) {
+      return (cp >= UNICODE_TAG_START && cp <= UNICODE_TAG_END)
+          || (cp >= BIDI_EMBED_START && cp <= BIDI_EMBED_END)
+          || (cp >= BIDI_ISOLATE_START && cp <= BIDI_ISOLATE_END);
+    }
 
-  private static String normalize(String text) {
-    StringBuilder cleaned = new StringBuilder(text.length());
-    int index = 0;
-    while (index < text.length()) {
-      int cp = text.codePointAt(index);
-      if (Character.getType(cp) != Character.FORMAT) {
-        cleaned.appendCodePoint(cp);
+    private static String normalize(String text) {
+      StringBuilder cleaned = new StringBuilder(text.length());
+      int index = 0;
+      while (index < text.length()) {
+        int cp = text.codePointAt(index);
+        if (Character.getType(cp) != Character.FORMAT) {
+          cleaned.appendCodePoint(cp);
+        }
+        index += Character.charCount(cp);
       }
-      index += Character.charCount(cp);
+      return Normalizer.normalize(cleaned, Normalizer.Form.NFKC);
     }
-    return Normalizer.normalize(cleaned, Normalizer.Form.NFKC);
   }
 }

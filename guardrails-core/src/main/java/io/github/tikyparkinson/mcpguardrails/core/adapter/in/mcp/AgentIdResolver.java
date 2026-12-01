@@ -19,8 +19,6 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.server.McpAsyncServerExchange;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
-import io.modelcontextprotocol.spec.McpSchema;
-import java.util.Objects;
 
 /**
  * Resolves the identity of the calling agent from the MCP server exchange.
@@ -54,7 +52,7 @@ public interface AgentIdResolver {
    * carries no client info.
    */
   static AgentIdResolver clientInfoName() {
-    return ClientInfoResolver.INSTANCE;
+    return AgentIdResolvers.CLIENT_INFO;
   }
 
   /**
@@ -63,7 +61,7 @@ public interface AgentIdResolver {
    * authenticated principal binding.
    */
   static boolean isClientInfoDefault(AgentIdResolver resolver) {
-    return resolver == ClientInfoResolver.INSTANCE;
+    return resolver == AgentIdResolvers.CLIENT_INFO;
   }
 
   /**
@@ -72,53 +70,6 @@ public interface AgentIdResolver {
    * filter), falling back to {@code "unknown"} when absent or blank.
    */
   static AgentIdResolver fromTransportContext(String contextKey) {
-    Objects.requireNonNull(contextKey, "contextKey");
-    if (contextKey.isBlank()) {
-      throw new IllegalArgumentException("contextKey must not be blank");
-    }
-    return new TransportContextResolver(contextKey);
-  }
-
-  private static AgentId fromClientInfo(McpSchema.Implementation clientInfo) {
-    if (clientInfo == null || clientInfo.name() == null || clientInfo.name().isBlank()) {
-      return new AgentId(UNKNOWN_AGENT);
-    }
-    return new AgentId(clientInfo.name());
-  }
-
-  private static AgentId fromContext(McpTransportContext context, String key) {
-    if (context == null) {
-      return new AgentId(UNKNOWN_AGENT);
-    }
-    Object raw = context.get(key);
-    if (raw instanceof String value && !value.isBlank()) {
-      return new AgentId(value.strip());
-    }
-    return new AgentId(UNKNOWN_AGENT);
-  }
-
-  /** Named singleton so start-up checks can tell the default apart from user-provided beans. */
-  enum ClientInfoResolver implements AgentIdResolver {
-    INSTANCE;
-
-    @Override
-    public AgentId resolve(McpSyncServerExchange exchange) {
-      return fromClientInfo(exchange == null ? null : exchange.getClientInfo());
-    }
-  }
-
-  /** Reads the authenticated principal from {@link McpTransportContext} for both sync and async. */
-  final class TransportContextResolver implements AgentIdResolver {
-
-    private final String contextKey;
-
-    private TransportContextResolver(String contextKey) {
-      this.contextKey = contextKey;
-    }
-
-    @Override
-    public AgentId resolve(McpSyncServerExchange exchange) {
-      return fromContext(exchange == null ? null : exchange.transportContext(), contextKey);
-    }
+    return AgentIdResolvers.fromTransportContext(contextKey);
   }
 }

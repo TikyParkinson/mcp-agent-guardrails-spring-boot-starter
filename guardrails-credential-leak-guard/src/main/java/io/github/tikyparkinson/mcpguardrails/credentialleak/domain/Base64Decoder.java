@@ -59,6 +59,8 @@ public final class Base64Decoder {
   /** Ceiling on embedded candidate tokens inspected per string to bound CPU work. */
   static final int MAX_EMBEDDED_CANDIDATES = 256;
 
+  private static final byte[] EMPTY_BYTES = new byte[0];
+
   private Base64Decoder() {}
 
   /**
@@ -73,7 +75,7 @@ public final class Base64Decoder {
     }
     try {
       byte[] bytes = decodeBytes(candidate);
-      if (bytes == null) {
+      if (bytes.length == 0) {
         return Optional.empty();
       }
       String decoded = decodeStrictUtf8(bytes);
@@ -116,7 +118,7 @@ public final class Base64Decoder {
     if (URL_BASE64.matcher(candidate).matches()) {
       return Base64.getUrlDecoder().decode(candidate);
     }
-    return null;
+    return EMPTY_BYTES;
   }
 
   private static String decodeStrictUtf8(byte[] bytes) throws CharacterCodingException {

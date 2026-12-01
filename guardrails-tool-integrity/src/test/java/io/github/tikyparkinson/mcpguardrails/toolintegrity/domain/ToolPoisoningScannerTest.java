@@ -156,14 +156,14 @@ class ToolPoisoningScannerTest {
   @Test
   void shouldValidateNullAndEmptyInputsOnScannerAndPoisonedDefinition() {
     ToolFingerprint fp = new ToolFingerprint("a".repeat(64));
+    ToolDefinition def = new ToolDefinition("t", "", "", Map.of(), Map.of(), Map.of());
+    List<String> oneRule = List.of("r");
+    List<String> noRules = List.of();
+
     assertThrows(NullPointerException.class, () -> ToolPoisoningScanner.scan(null));
-    assertThrows(
-        NullPointerException.class,
-        () ->
-            ToolPoisoningScanner.scan(
-                new ToolDefinition("t", "", "", Map.of(), Map.of(), Map.of()), null));
-    assertThrows(NullPointerException.class, () -> new PoisonedDefinition(null, List.of("r")));
+    assertThrows(NullPointerException.class, () -> ToolPoisoningScanner.scan(def, null));
+    assertThrows(NullPointerException.class, () -> new PoisonedDefinition(null, oneRule));
     assertThrows(NullPointerException.class, () -> new PoisonedDefinition(fp, null));
-    assertThrows(IllegalArgumentException.class, () -> new PoisonedDefinition(fp, List.of()));
+    assertThrows(IllegalArgumentException.class, () -> new PoisonedDefinition(fp, noRules));
   }
 }

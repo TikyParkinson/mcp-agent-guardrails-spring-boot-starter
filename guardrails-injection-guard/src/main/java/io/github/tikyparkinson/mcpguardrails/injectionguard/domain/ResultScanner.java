@@ -48,6 +48,7 @@ public final class ResultScanner {
   private static final int MAX_TAG_LENGTH = 256;
   private static final int MAX_BASE64_LENGTH = 64 * 1024;
   private static final int MAX_BASE64_SPANS = 64;
+  private static final byte[] EMPTY_BYTES = new byte[0];
 
   private ResultScanner() {}
 
@@ -153,7 +154,7 @@ public final class ResultScanner {
     }
     try {
       byte[] bytes = decodeBytes(token);
-      if (bytes == null) {
+      if (bytes.length == 0) {
         return Optional.empty();
       }
       String decoded =
@@ -176,7 +177,7 @@ public final class ResultScanner {
     if (URL_B64.matcher(token).matches()) {
       return Base64.getUrlDecoder().decode(token);
     }
-    return null;
+    return EMPTY_BYTES;
   }
 
   private static boolean isPrintable(String text) {

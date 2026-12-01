@@ -187,18 +187,24 @@ class ResultScannerTest {
 
   @Test
   void shouldRejectNullArguments() {
+    List<String> emptyTexts = List.of();
+    Map<String, Object> emptyStructured = Map.of();
+    ScanBudget budget = ScanBudget.defaults();
+    List<List<ScanResult.Finding>> emptyFindingsPerText = List.of();
+    List<ScanResult.Finding> emptyFindings = List.of();
+
+    assertThrows(
+        NullPointerException.class, () -> ResultScanner.scan(null, emptyStructured, RULES, budget));
+    assertThrows(
+        NullPointerException.class, () -> ResultScanner.scan(emptyTexts, null, RULES, budget));
     assertThrows(
         NullPointerException.class,
-        () -> ResultScanner.scan(null, Map.of(), RULES, ScanBudget.defaults()));
+        () -> ResultScanner.scan(emptyTexts, emptyStructured, null, budget));
     assertThrows(
         NullPointerException.class,
-        () -> ResultScanner.scan(List.of(), null, RULES, ScanBudget.defaults()));
+        () -> ResultScanner.scan(emptyTexts, emptyStructured, RULES, null));
+    assertThrows(NullPointerException.class, () -> new ResultScanResult(null, emptyFindings, true));
     assertThrows(
-        NullPointerException.class,
-        () -> ResultScanner.scan(List.of(), Map.of(), null, ScanBudget.defaults()));
-    assertThrows(
-        NullPointerException.class, () -> ResultScanner.scan(List.of(), Map.of(), RULES, null));
-    assertThrows(NullPointerException.class, () -> new ResultScanResult(null, List.of(), true));
-    assertThrows(NullPointerException.class, () -> new ResultScanResult(List.of(), null, true));
+        NullPointerException.class, () -> new ResultScanResult(emptyFindingsPerText, null, true));
   }
 }

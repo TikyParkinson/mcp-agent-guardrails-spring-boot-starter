@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `guardrails`: security hardening across guardrails, in-memory stores and CI (#17)
+- `release`: avoid Maven Central publish timeout
+
+### Added
+- `security`: wave 2 hardening — async tools, outbound injection guard, pre-TOFU poisoning scan & canonicalization (#28)
+
 ## [0.2.0] - 2026-07-27
 
 ### Added

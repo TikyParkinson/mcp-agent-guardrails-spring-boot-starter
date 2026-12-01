@@ -37,9 +37,11 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -320,6 +322,95 @@ class GuardedToolCallHandlerOutboundTest {
     assertEquals("API_KEY=[REDACTED:openai-api-key]", redacted.text());
     assertEquals("file:///app/.env", redacted.uri());
     assertEquals("text/plain", redacted.mimeType());
+  }
+
+  @Test
+  void shouldInspectAndRedactPrintableBlobResourceContentsWhenReencoding() {
+    // given: a tool returns a .env file encoded as a BlobResourceContents (M-05)
+    String envPayload = "API_KEY=sk-live-1\t\r\nOK=true\n";
+    String encoded =
+        Base64.getEncoder().encodeToString(envPayload.getBytes(StandardCharsets.UTF_8));
+    AtomicReference<ToolResultContext> seen = new AtomicReference<>();
+    McpSchema.CallToolResult original =
+        new McpSchema.CallToolResult(
+            List.of(
+                new McpSchema.EmbeddedResource(
+                    null,
+                    new McpSchema.BlobResourceContents(
+                        "file:///app/.env", "application/octet-stream", encoded, Map.of("k", "v")),
+                    Map.of("m", "1"))),
+            false,
+            null,
+            null);
+    GuardedToolCallHandler handler =
+        handler(
+            (ex, req) -> original,
+            context -> {
+              seen.set(context);
+              return new ResultVerdict(
+                  new Redact(List.of("API_KEY=[REDACTED:openai-api-key]\t\r\nOK=true\n"), "key"),
+                  List.of());
+            });
+
+    // when
+    McpSchema.CallToolResult result = handler.apply(exchange, REQUEST);
+
+    // then: outbound chain received decoded UTF-8 text and rebuilt blob re-encodes sanitized text
+    assertEquals(List.of(envPayload), seen.get().textContents());
+    McpSchema.BlobResourceContents redacted =
+        (McpSchema.BlobResourceContents)
+            ((McpSchema.EmbeddedResource) result.content().get(0)).resource();
+    String decodedBack =
+        new String(Base64.getDecoder().decode(redacted.blob()), StandardCharsets.UTF_8);
+    assertEquals("API_KEY=[REDACTED:openai-api-key]\t\r\nOK=true\n", decodedBack);
+    assertEquals("file:///app/.env", redacted.uri());
+    assertEquals("application/octet-stream", redacted.mimeType());
+    assertEquals(Map.of("k", "v"), redacted.meta());
+  }
+
+  @Test
+  void shouldSkipUninspectableBinaryOversizedAndMalformedBlobs() {
+    // given: various non-printable / invalid / oversized BlobResourceContents + null resource
+    String binaryPng =
+        Base64.getEncoder().encodeToString(new byte[] {(byte) 0x89, 'P', 'N', 'G', 0, 1, 2});
+    String controlBytes = Base64.getEncoder().encodeToString(new byte[] {0, 1, 2, 3});
+    String hugeBlob = "A".repeat(70 * 1024);
+    AtomicReference<ToolResultContext> seen = new AtomicReference<>();
+    McpSchema.CallToolResult original =
+        new McpSchema.CallToolResult(
+            List.of(
+                new McpSchema.EmbeddedResource(
+                    null, new McpSchema.BlobResourceContents("file:///1", "image/png", binaryPng)),
+                new McpSchema.EmbeddedResource(
+                    null, new McpSchema.BlobResourceContents("file:///2", "app/bin", controlBytes)),
+                new McpSchema.EmbeddedResource(
+                    null, new McpSchema.BlobResourceContents("file:///3", "app/bin", hugeBlob)),
+                new McpSchema.EmbeddedResource(
+                    null, new McpSchema.BlobResourceContents("file:///5", "app/bin", "   ")),
+                new McpSchema.EmbeddedResource(
+                    null, new McpSchema.BlobResourceContents("file:///6", "app/bin", "====")),
+                new McpSchema.EmbeddedResource(
+                    null, new McpSchema.BlobResourceContents("file:///6b", "app/bin", "!!!!")),
+                new McpSchema.EmbeddedResource(
+                    null, new McpSchema.BlobResourceContents("file:///7", "app/bin", "A")),
+                new McpSchema.EmbeddedResource(null, mock(McpSchema.ResourceContents.class)),
+                new McpSchema.TextContent("plain")),
+            false,
+            null,
+            null);
+    GuardedToolCallHandler handler =
+        handler(
+            (ex, req) -> original,
+            context -> {
+              seen.set(context);
+              return new ResultVerdict(new PassThrough(), List.of());
+            });
+
+    // when
+    handler.apply(exchange, REQUEST);
+
+    // then: none of the non-printable/malformed/oversized blobs are treated as text
+    assertEquals(List.of("plain"), seen.get().textContents());
   }
 
   @Test

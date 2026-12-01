@@ -37,6 +37,12 @@ public final class DecisionCombiner {
         () -> firstOfType(evaluations, Escalate.class).orElseGet(Allow::new));
   }
 
+  /** True when at least one evaluation in the list is a {@link Deny}. */
+  public static boolean hasDeny(List<GuardrailEvaluation> evaluations) {
+    Objects.requireNonNull(evaluations, "evaluations");
+    return evaluations.stream().anyMatch(eval -> eval.decision() instanceof Deny);
+  }
+
   private static Optional<GuardrailDecision> firstOfType(
       List<GuardrailEvaluation> evaluations, Class<? extends GuardrailDecision> type) {
     return evaluations.stream()

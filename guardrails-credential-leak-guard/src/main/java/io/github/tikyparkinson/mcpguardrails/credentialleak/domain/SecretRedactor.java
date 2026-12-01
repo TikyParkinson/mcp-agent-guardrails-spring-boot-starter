@@ -39,6 +39,9 @@ public final class SecretRedactor {
     Objects.requireNonNull(text, "text");
     Objects.requireNonNull(patterns, "patterns");
     Objects.requireNonNull(location, "location");
+    if (patterns.isEmpty()) {
+      return new RedactedText(text, List.of());
+    }
     String current = text;
     List<SecretFinding> findings = new ArrayList<>();
     for (SecretPattern pattern : patterns) {
@@ -46,7 +49,48 @@ public final class SecretRedactor {
       current = step.sanitizedText();
       findings.addAll(step.findings());
     }
-    return new RedactedText(current, findings);
+    RedactedText decodedStep = redactEncodedSpans(current, patterns, location);
+    findings.addAll(decodedStep.findings());
+    return new RedactedText(decodedStep.sanitizedText(), findings);
+  }
+
+  private static RedactedText redactEncodedSpans(
+      String text, List<SecretPattern> patterns, String location) {
+    List<Base64Decoder.DecodedSpan> spans = Base64Decoder.findEmbedded(text);
+    if (spans.isEmpty()) {
+      return new RedactedText(text, List.of());
+    }
+    String encodedLocation = location + "(base64)";
+    StringBuilder sanitized = new StringBuilder();
+    List<SecretFinding> findings = new ArrayList<>();
+    int copiedUpTo = 0;
+    for (Base64Decoder.DecodedSpan span : spans) {
+      List<SecretFinding> spanFindings = scanDecoded(span.decodedText(), patterns, encodedLocation);
+      if (!spanFindings.isEmpty()) {
+        sanitized
+            .append(text, copiedUpTo, span.start())
+            .append(marker(spanFindings.getFirst().patternId()));
+        copiedUpTo = span.end();
+        findings.addAll(spanFindings);
+      }
+    }
+    if (findings.isEmpty()) {
+      return new RedactedText(text, List.of());
+    }
+    sanitized.append(text, copiedUpTo, text.length());
+    return new RedactedText(sanitized.toString(), findings);
+  }
+
+  private static List<SecretFinding> scanDecoded(
+      String decoded, List<SecretPattern> patterns, String location) {
+    List<SecretFinding> findings = new ArrayList<>();
+    for (SecretPattern pattern : patterns) {
+      Matcher matcher = pattern.pattern().matcher(decoded);
+      while (matcher.find()) {
+        findings.add(new SecretFinding(pattern.id(), pattern.severity(), location));
+      }
+    }
+    return findings;
   }
 
   private static RedactedText apply(SecretPattern pattern, String text, String location) {

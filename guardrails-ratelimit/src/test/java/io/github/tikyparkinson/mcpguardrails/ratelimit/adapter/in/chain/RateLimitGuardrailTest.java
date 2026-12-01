@@ -18,11 +18,13 @@ package io.github.tikyparkinson.mcpguardrails.ratelimit.adapter.in.chain;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Deny;
+import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailEvaluation;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.ratelimit.application.port.in.CheckRateLimitUseCase;
@@ -30,6 +32,7 @@ import io.github.tikyparkinson.mcpguardrails.ratelimit.domain.RateLimitPolicy;
 import io.github.tikyparkinson.mcpguardrails.ratelimit.domain.RateLimitStatus;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -80,6 +83,30 @@ class RateLimitGuardrailTest {
     // given / when / then
     assertEquals("ratelimit", guardrail.name());
     assertEquals(100, guardrail.order());
+  }
+
+  @Test
+  void shouldSkipConsumingQuotaWhenAnEarlierGuardrailAlreadyDenied() {
+    // given: authz already denied this invocation (M-02)
+    List<GuardrailEvaluation> prior = List.of(new GuardrailEvaluation("authz", new Deny("no")));
+
+    // when
+    var decision = guardrail.evaluate(CONTEXT, prior);
+
+    // then: quota store is untouched
+    assertEquals(new Allow("skipped: invocation already denied by an earlier guardrail"), decision);
+    verifyNoInteractions(checkRateLimit);
+  }
+
+  @Test
+  void shouldStillConsumeQuotaWhenPriorGuardrailsAllowed() {
+    // given
+    when(checkRateLimit.check("agent-1", "search", NOW)).thenReturn(new RateLimitStatus(1, POLICY));
+
+    // when / then
+    assertEquals(
+        new Allow(),
+        guardrail.evaluate(CONTEXT, List.of(new GuardrailEvaluation("authz", new Allow()))));
   }
 
   @Test

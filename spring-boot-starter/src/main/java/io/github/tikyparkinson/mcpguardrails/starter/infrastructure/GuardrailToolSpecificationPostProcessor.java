@@ -66,14 +66,31 @@ public final class GuardrailToolSpecificationPostProcessor implements BeanPostPr
     if (bean instanceof McpServerFeatures.SyncToolSpecification spec) {
       return decorate(spec);
     }
-    if (bean instanceof List<?> list && isToolSpecificationList(list)) {
+    if (bean instanceof McpServerFeatures.AsyncToolSpecification spec) {
+      return decorateAsync(spec);
+    }
+    if (bean instanceof List<?> list) {
+      return decorateListIfApplicable(list);
+    }
+    return bean;
+  }
+
+  private Object decorateListIfApplicable(List<?> list) {
+    if (isToolSpecificationList(list)) {
       List<Object> decorated = new ArrayList<>(list.size());
       for (Object element : list) {
         decorated.add(decorate((McpServerFeatures.SyncToolSpecification) element));
       }
       return List.copyOf(decorated);
     }
-    return bean;
+    if (isAsyncToolSpecificationList(list)) {
+      List<Object> decorated = new ArrayList<>(list.size());
+      for (Object element : list) {
+        decorated.add(decorateAsync((McpServerFeatures.AsyncToolSpecification) element));
+      }
+      return List.copyOf(decorated);
+    }
+    return list;
   }
 
   /**
@@ -92,8 +109,25 @@ public final class GuardrailToolSpecificationPostProcessor implements BeanPostPr
         escalationResolver.getIfAvailable());
   }
 
+  private McpServerFeatures.AsyncToolSpecification decorateAsync(
+      McpServerFeatures.AsyncToolSpecification spec) {
+    definitionRegistrar.getIfAvailable(ToolDefinitionRegistrar::noOp).register(spec.tool());
+    return GuardrailToolDecorator.decorateAsync(
+        spec,
+        useCase.getObject(),
+        resultUseCase.getObject(),
+        agentIdResolver.getObject(),
+        clock.getObject(),
+        escalationResolver.getIfAvailable());
+  }
+
   private static boolean isToolSpecificationList(List<?> list) {
     return !list.isEmpty()
-        && list.stream().allMatch(e -> e instanceof McpServerFeatures.SyncToolSpecification);
+        && list.stream().allMatch(McpServerFeatures.SyncToolSpecification.class::isInstance);
+  }
+
+  private static boolean isAsyncToolSpecificationList(List<?> list) {
+    return !list.isEmpty()
+        && list.stream().allMatch(McpServerFeatures.AsyncToolSpecification.class::isInstance);
   }
 }

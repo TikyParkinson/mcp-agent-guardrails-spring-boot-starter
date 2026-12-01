@@ -19,7 +19,7 @@ import io.github.tikyparkinson.mcpguardrails.anomaly.application.port.in.DetectA
 import io.github.tikyparkinson.mcpguardrails.anomaly.domain.AnomalyDetected;
 import io.github.tikyparkinson.mcpguardrails.anomaly.domain.AnomalySignal;
 import io.github.tikyparkinson.mcpguardrails.anomaly.domain.NoAnomaly;
-import io.github.tikyparkinson.mcpguardrails.core.application.port.out.Guardrail;
+import io.github.tikyparkinson.mcpguardrails.core.application.port.out.StatefulGuardrail;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
 import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailDecision;
@@ -38,7 +38,7 @@ import java.util.stream.Collectors;
  * runaway loop does, and blocking on that would produce incidents nobody can reproduce. Escalating
  * puts a human in front of the same evidence instead.
  */
-public final class AnomalyGuardrail implements Guardrail {
+public final class AnomalyGuardrail implements StatefulGuardrail {
 
   public static final String GUARDRAIL_NAME = "anomaly-detector";
 
@@ -56,11 +56,6 @@ public final class AnomalyGuardrail implements Guardrail {
   @Override
   public int order() {
     return 80;
-  }
-
-  @Override
-  public boolean skipAfterDeny() {
-    return true;
   }
 
   /**

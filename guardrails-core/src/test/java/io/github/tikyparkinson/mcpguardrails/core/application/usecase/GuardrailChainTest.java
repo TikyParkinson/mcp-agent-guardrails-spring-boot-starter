@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.github.tikyparkinson.mcpguardrails.core.application.port.out.Guardrail;
+import io.github.tikyparkinson.mcpguardrails.core.application.port.out.StatefulGuardrail;
 import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
@@ -204,9 +205,9 @@ class GuardrailChainTest {
 
   @Test
   void shouldSkipGuardrailMarkedSkipAfterDenyWhenEarlierGuardrailDenied() {
-    // given: a stateful guardrail opting into skipAfterDeny()
+    // given: a stateful guardrail opting into skipAfterDeny() via StatefulGuardrail
     Guardrail stateful =
-        new Guardrail() {
+        new StatefulGuardrail() {
           @Override
           public String name() {
             return "stateful";
@@ -215,11 +216,6 @@ class GuardrailChainTest {
           @Override
           public int order() {
             return 10;
-          }
-
-          @Override
-          public boolean skipAfterDeny() {
-            return true;
           }
 
           @Override

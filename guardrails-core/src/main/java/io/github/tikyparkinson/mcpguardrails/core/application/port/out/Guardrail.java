@@ -16,7 +16,9 @@
 package io.github.tikyparkinson.mcpguardrails.core.application.port.out;
 
 import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailDecision;
+import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailEvaluation;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
+import java.util.List;
 
 /**
  * SPI implemented by each guardrail feature module (audit, authz, injection-guard, ratelimit).
@@ -36,4 +38,19 @@ public interface Guardrail {
 
   /** Evaluates the invocation context. Never returns null. */
   GuardrailDecision evaluate(ToolInvocationContext context);
+
+  /**
+   * Evaluates the invocation with read-only visibility of decisions already made by earlier
+   * guardrails in the chain.
+   *
+   * <p>Stateful guardrails (such as rate limiting, session correlation or anomaly history) can
+   * override this method to avoid mutating quotas or session state when an earlier guardrail
+   * already denied the invocation. The default delegates to {@link
+   * #evaluate(ToolInvocationContext)} so existing guardrails remain source- and
+   * behaviour-compatible.
+   */
+  default GuardrailDecision evaluate(
+      ToolInvocationContext context, List<GuardrailEvaluation> priorEvaluations) {
+    return evaluate(context);
+  }
 }

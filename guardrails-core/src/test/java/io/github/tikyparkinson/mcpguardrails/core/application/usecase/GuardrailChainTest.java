@@ -23,14 +23,17 @@ import io.github.tikyparkinson.mcpguardrails.core.application.port.out.Guardrail
 import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
+import io.github.tikyparkinson.mcpguardrails.core.domain.DecisionCombiner;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Deny;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
 import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailDecision;
+import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailEvaluation;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
@@ -153,6 +156,50 @@ class GuardrailChainTest {
 
     // when / then
     assertThrows(NullPointerException.class, () -> chain.evaluate(null));
+  }
+
+  @Test
+  void shouldPassPriorEvaluationsToLaterGuardrailsInChain() {
+    // given: a later guardrail inspecting prior evaluations (M-02)
+    AtomicReference<List<GuardrailEvaluation>> observed = new AtomicReference<>();
+    Guardrail observer =
+        new Guardrail() {
+          @Override
+          public String name() {
+            return "observer";
+          }
+
+          @Override
+          public int order() {
+            return 10;
+          }
+
+          @Override
+          public GuardrailDecision evaluate(ToolInvocationContext context) {
+            return new Allow();
+          }
+
+          @Override
+          public GuardrailDecision evaluate(
+              ToolInvocationContext context, List<GuardrailEvaluation> priorEvaluations) {
+            observed.set(priorEvaluations);
+            return DecisionCombiner.hasDeny(priorEvaluations)
+                ? new Allow("skipped")
+                : evaluate(context);
+          }
+        };
+    GuardrailChain chain =
+        new GuardrailChain(List.of(guardrail("authz", 0, ctx -> new Deny("forbidden")), observer));
+
+    // when
+    ChainVerdict verdict = chain.evaluate(CONTEXT);
+
+    // then
+    assertEquals(new Deny("forbidden"), verdict.finalDecision());
+    assertEquals(1, observed.get().size());
+    assertEquals("authz", observed.get().getFirst().guardrailName());
+    assertEquals(new Allow("skipped"), verdict.evaluations().get(1).decision());
+    assertEquals(false, DecisionCombiner.hasDeny(List.of()));
   }
 
   @Test

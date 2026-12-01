@@ -16,11 +16,13 @@
 package io.github.tikyparkinson.mcpguardrails.injectionguard.infrastructure;
 
 import io.github.tikyparkinson.mcpguardrails.core.domain.ScanBudget;
+import io.github.tikyparkinson.mcpguardrails.injectionguard.adapter.in.chain.ResultInjectionAction;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.BuiltInInjectionRules;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.InjectionRule;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.InjectionSeverity;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
@@ -31,11 +33,15 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param enabled whether the injection guardrail is registered. Default: {@code true}.
  * @param builtInRulesEnabled whether the built-in rule set is included. Default: {@code true}.
  * @param customRules additional rules appended after the built-in ones. Default: empty.
- * @param maxScanNodes values examined before the scan gives up. Default: {@code 10000}. Reaching it
- *     denies the call rather than allowing it: arguments nobody finished looking at are not
- *     arguments known to be clean. The worst case it admits costs about 3 ms.
- * @param maxScanDepth nesting levels explored before the scan gives up. Default: {@code 64}. A
- *     guard against runaway recursion, not a cost control — depth is cheap, node count is not.
+ * @param maxScanNodes values examined before the scan gives up. Default: {@code 10000}.
+ * @param maxScanDepth nesting levels explored before the scan gives up. Default: {@code 64}.
+ * @param scanResults whether tool results are also inspected for indirect prompt injection.
+ *     Default: {@code true}.
+ * @param onResultInjection action when indirect prompt injection is found in text results. Default:
+ *     {@code BLOCK}.
+ * @param resultMinSeverity minimum rule severity required to trigger on outbound results. Default:
+ *     {@code MALICIOUS} so benign long Base64 strings do not false-positive.
+ * @param resultTools optional tool names to restrict outbound scanning to; empty scans all tools.
  */
 @ConfigurationProperties(prefix = "mcp.guardrails.injection-guard")
 public record GuardrailsInjectionGuardProperties(
@@ -43,22 +49,26 @@ public record GuardrailsInjectionGuardProperties(
     @DefaultValue("true") boolean builtInRulesEnabled,
     List<CustomRule> customRules,
     @DefaultValue("10000") int maxScanNodes,
-    @DefaultValue("64") int maxScanDepth) {
+    @DefaultValue("64") int maxScanDepth,
+    @DefaultValue("true") boolean scanResults,
+    @DefaultValue("BLOCK") ResultInjectionAction onResultInjection,
+    @DefaultValue("MALICIOUS") InjectionSeverity resultMinSeverity,
+    List<String> resultTools) {
 
   @ConstructorBinding
   public GuardrailsInjectionGuardProperties {
     customRules = customRules == null ? List.of() : List.copyOf(customRules);
+    onResultInjection = onResultInjection == null ? ResultInjectionAction.BLOCK : onResultInjection;
+    resultMinSeverity = resultMinSeverity == null ? InjectionSeverity.MALICIOUS : resultMinSeverity;
+    resultTools = resultTools == null ? List.of() : List.copyOf(resultTools);
   }
 
-  /** Default configuration: enabled, built-in rules on, no custom rules, default budget. */
+  /** Default configuration: enabled, built-in rules on, outbound scanning on, default budget. */
   public GuardrailsInjectionGuardProperties() {
     this(true, true, List.of());
   }
 
-  /**
-   * The form this record had before the scan budget existed, kept so callers that predate it still
-   * compile. Uses the default budget.
-   */
+  /** Backward-compatible constructor from before scan budget and outbound scanning existed. */
   public GuardrailsInjectionGuardProperties(
       boolean enabled, boolean builtInRulesEnabled, List<CustomRule> customRules) {
     this(
@@ -67,6 +77,25 @@ public record GuardrailsInjectionGuardProperties(
         customRules,
         ScanBudget.defaults().maxNodes(),
         ScanBudget.defaults().maxDepth());
+  }
+
+  /** Backward-compatible constructor from before outbound result scanning existed. */
+  public GuardrailsInjectionGuardProperties(
+      boolean enabled,
+      boolean builtInRulesEnabled,
+      List<CustomRule> customRules,
+      int maxScanNodes,
+      int maxScanDepth) {
+    this(
+        enabled,
+        builtInRulesEnabled,
+        customRules,
+        maxScanNodes,
+        maxScanDepth,
+        true,
+        ResultInjectionAction.BLOCK,
+        InjectionSeverity.MALICIOUS,
+        List.of());
   }
 
   /** The scan budget this configuration describes. */
@@ -84,6 +113,11 @@ public record GuardrailsInjectionGuardProperties(
       rules.add(InjectionRule.of(custom.id(), custom.pattern(), custom.severity()));
     }
     return List.copyOf(rules);
+  }
+
+  /** Set of tool names monitored outbound (empty means all tools). */
+  public Set<String> monitoredResultTools() {
+    return Set.copyOf(resultTools);
   }
 
   /**

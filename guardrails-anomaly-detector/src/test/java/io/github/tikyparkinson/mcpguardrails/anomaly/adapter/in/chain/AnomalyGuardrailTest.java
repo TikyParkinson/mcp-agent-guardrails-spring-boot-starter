@@ -24,6 +24,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.tikyparkinson.mcpguardrails.anomaly.application.port.in.DetectAnomalyUseCase;
@@ -33,8 +34,10 @@ import io.github.tikyparkinson.mcpguardrails.anomaly.domain.AnomalySignal;
 import io.github.tikyparkinson.mcpguardrails.anomaly.domain.NoAnomaly;
 import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
+import io.github.tikyparkinson.mcpguardrails.core.domain.Deny;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
 import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailDecision;
+import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailEvaluation;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import java.time.Instant;
@@ -159,6 +162,32 @@ class AnomalyGuardrailTest {
     ArgumentCaptor<Instant> captor = ArgumentCaptor.forClass(Instant.class);
     verify(useCase).inspect(eq("agent-1"), eq("search"), any(), captor.capture());
     assertEquals(NOW, captor.getValue());
+  }
+
+  @Test
+  void shouldSkipRecordingHistoryWhenAnEarlierGuardrailAlreadyDenied() {
+    // given: authz already denied this invocation (M-02)
+    List<GuardrailEvaluation> prior = List.of(new GuardrailEvaluation("authz", new Deny("no")));
+
+    // when
+    GuardrailDecision decision = guardrail.evaluate(context("search", Map.of()), prior);
+
+    // then: denied calls do not pollute anomaly history
+    assertInstanceOf(Allow.class, decision);
+    verifyNoInteractions(useCase);
+  }
+
+  @Test
+  void shouldInspectHistoryWhenNoPriorGuardrailDenied() {
+    // given
+    when(useCase.inspect(any(), any(), any(), any())).thenReturn(new NoAnomaly());
+
+    // when / then
+    assertInstanceOf(
+        Allow.class,
+        guardrail.evaluate(
+            context("search", Map.of()), List.of(new GuardrailEvaluation("authz", new Allow()))));
+    verify(useCase).inspect(eq("agent-1"), eq("search"), any(), eq(NOW));
   }
 
   @Test

@@ -70,6 +70,36 @@ class SecretObfuscationTest {
   }
 
   @Test
+  void shouldDetectBase64UrlAndEmbeddedBase64SecretsWhenScanning() {
+    // given: a Base64URL payload and a data-URI embedded Base64 payload (M-05)
+    String urlSecret =
+        Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(("???>>>" + AWS_KEY + ">>>???").getBytes(StandardCharsets.UTF_8));
+    String embedded = "data:text/plain;base64," + encode("openai_key=" + OPENAI_KEY);
+
+    // when / then
+    assertFalse(scan(Map.of("urlBlob", urlSecret)).clean());
+    assertFalse(scan(Map.of("uri", embedded)).clean());
+  }
+
+  @Test
+  void shouldReportIncompleteWalkWhenEmbeddedBase64SpansExhaustBudget() {
+    // given: embedded Base64 tokens exceeding a tiny node budget
+    String chunk = encode("harmless-chunk-01");
+    String many = chunk + " " + chunk + " " + chunk + " " + chunk;
+
+    // when
+    FlattenedArguments flattened =
+        ValueFlattener.flatten(
+            Map.of("payload", many),
+            new io.github.tikyparkinson.mcpguardrails.core.domain.ScanBudget(3, 64));
+
+    // then
+    assertFalse(flattened.complete());
+  }
+
+  @Test
   void shouldDetectACredentialHiddenInBase64WhenScanning() {
     // given a configuration blob serialized the way a .env would be
     SecretScanResult result = scan(Map.of("blob", encode("openai_key=" + OPENAI_KEY)));

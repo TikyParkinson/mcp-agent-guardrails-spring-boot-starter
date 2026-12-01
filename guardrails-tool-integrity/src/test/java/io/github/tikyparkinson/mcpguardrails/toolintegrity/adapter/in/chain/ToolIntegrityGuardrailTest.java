@@ -32,9 +32,11 @@ import io.github.tikyparkinson.mcpguardrails.toolintegrity.application.port.out.
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.BaselineEstablished;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.Match;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.Mismatch;
+import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.PoisonedDefinition;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.ToolDefinition;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.ToolFingerprint;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -170,6 +172,32 @@ class ToolIntegrityGuardrailTest {
   }
 
   @Test
+  void shouldDenyOrEscalateWhenFirstUseDefinitionIsPoisoned() {
+    // given: pre-TOFU poisoning detection (H-05)
+    when(catalog.findByName("search")).thenReturn(Optional.of(DEFINITION));
+    when(verify.verify(DEFINITION))
+        .thenReturn(new PoisonedDefinition(ACTUAL, List.of("hidden-instruction-tag")));
+
+    // when / then: default action is DENY
+    assertEquals(
+        new Deny(
+            "tool 'search' definition matched poisoning indicators (hidden-instruction-tag, "
+                + "fingerprint bbbbbbbbbbbb); review and approve the baseline explicitly to "
+                + "proceed"),
+        guardrail(MismatchAction.DENY, UnknownDefinitionAction.ALLOW).evaluate(CONTEXT));
+
+    // when / then: ESCALATE action escalates for human review
+    ToolIntegrityGuardrail escalating =
+        new ToolIntegrityGuardrail(
+            verify,
+            catalog,
+            MismatchAction.DENY,
+            UnknownDefinitionAction.ALLOW,
+            PoisonedDefinitionAction.ESCALATE);
+    assertEquals(Escalate.class, escalating.evaluate(CONTEXT).getClass());
+  }
+
+  @Test
   void shouldRejectNullCollaboratorsWhenConstructed() {
     // given / when / then
     assertThrows(
@@ -188,5 +216,10 @@ class ToolIntegrityGuardrailTest {
     assertThrows(
         NullPointerException.class,
         () -> new ToolIntegrityGuardrail(verify, catalog, MismatchAction.DENY, null));
+    assertThrows(
+        NullPointerException.class,
+        () ->
+            new ToolIntegrityGuardrail(
+                verify, catalog, MismatchAction.DENY, UnknownDefinitionAction.ALLOW, null));
   }
 }

@@ -99,8 +99,12 @@ public final class ValueFlattener {
      */
     private void collectText(String path, String text) {
       add(new FlattenedValue(path, text));
-      Base64Decoder.decode(text)
-          .ifPresent(decoded -> add(new FlattenedValue(path + "(base64)", decoded)));
+      for (Base64Decoder.DecodedSpan span : Base64Decoder.findEmbedded(text)) {
+        if (exhausted()) {
+          return;
+        }
+        add(new FlattenedValue(path + "(base64)", span.decodedText()));
+      }
     }
 
     /**

@@ -21,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -125,6 +127,43 @@ class SecretRedactorTest {
 
     // then
     assertEquals("[REDACTED:openai]", sanitized);
+  }
+
+  @Test
+  void shouldRedactEmbeddedBase64AndBase64UrlSecretsWhileKeepingBenignBase64Intact() {
+    // given: text containing harmless Base64 and a Base64-encoded secret (M-05)
+    String harmless =
+        Base64.getEncoder().encodeToString("just a harmless note".getBytes(StandardCharsets.UTF_8));
+    String secretB64 =
+        Base64.getEncoder().encodeToString("key=sk-abcdefghij123".getBytes(StandardCharsets.UTF_8));
+    String text = "note=" + harmless + " data:text/plain;base64," + secretB64 + " end";
+
+    // when
+    RedactedText redacted = SecretRedactor.redact(text, List.of(TOKEN), "result.text[0]");
+
+    // then: benign Base64 survives, encoded secret is wiped and reported with (base64) suffix
+    assertEquals(
+        "note=" + harmless + " data:text/plain;base64,[REDACTED:openai] end",
+        redacted.sanitizedText());
+    assertFalse(redacted.sanitizedText().contains(secretB64));
+    assertEquals(
+        List.of("openai@result.text[0](base64)"),
+        redacted.findings().stream().map(SecretFinding::describe).toList());
+  }
+
+  @Test
+  void shouldLeaveTextUnchangedWhenEmbeddedBase64ContainsNoSecrets() {
+    // given
+    String harmless =
+        Base64.getEncoder().encodeToString("just a harmless note".getBytes(StandardCharsets.UTF_8));
+    String text = "blob=" + harmless;
+
+    // when
+    RedactedText redacted = SecretRedactor.redact(text, List.of(TOKEN), "result.text[0]");
+
+    // then
+    assertEquals(text, redacted.sanitizedText());
+    assertTrue(redacted.findings().isEmpty());
   }
 
   @Test

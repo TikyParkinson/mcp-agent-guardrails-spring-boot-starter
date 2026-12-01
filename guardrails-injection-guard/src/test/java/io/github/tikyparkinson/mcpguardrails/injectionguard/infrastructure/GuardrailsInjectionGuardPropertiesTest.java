@@ -19,9 +19,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.tikyparkinson.mcpguardrails.core.domain.ScanBudget;
+import io.github.tikyparkinson.mcpguardrails.injectionguard.adapter.in.chain.ResultInjectionAction;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.InjectionRule;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.InjectionSeverity;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class GuardrailsInjectionGuardPropertiesTest {
@@ -106,5 +108,38 @@ class GuardrailsInjectionGuardPropertiesTest {
 
     // then
     assertEquals(new ScanBudget(25, 3), budget);
+  }
+
+  @Test
+  void shouldDefaultAndNormalizeOutboundResultProperties() {
+    // given: defaults
+    GuardrailsInjectionGuardProperties defaults = new GuardrailsInjectionGuardProperties();
+    assertTrue(defaults.scanResults());
+    assertEquals(ResultInjectionAction.BLOCK, defaults.onResultInjection());
+    assertEquals(InjectionSeverity.MALICIOUS, defaults.resultMinSeverity());
+    assertEquals(Set.of(), defaults.monitoredResultTools());
+
+    // given: nulls normalized safely
+    GuardrailsInjectionGuardProperties withNulls =
+        new GuardrailsInjectionGuardProperties(true, true, null, 100, 10, true, null, null, null);
+    assertEquals(ResultInjectionAction.BLOCK, withNulls.onResultInjection());
+    assertEquals(InjectionSeverity.MALICIOUS, withNulls.resultMinSeverity());
+    assertEquals(Set.of(), withNulls.monitoredResultTools());
+
+    // given: custom outbound values preserved
+    GuardrailsInjectionGuardProperties custom =
+        new GuardrailsInjectionGuardProperties(
+            true,
+            true,
+            List.of(),
+            100,
+            10,
+            false,
+            ResultInjectionAction.REDACT,
+            InjectionSeverity.SUSPICIOUS,
+            List.of("fetch_page"));
+    assertEquals(ResultInjectionAction.REDACT, custom.onResultInjection());
+    assertEquals(InjectionSeverity.SUSPICIOUS, custom.resultMinSeverity());
+    assertEquals(Set.of("fetch_page"), custom.monitoredResultTools());
   }
 }

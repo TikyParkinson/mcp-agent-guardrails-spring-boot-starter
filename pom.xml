@@ -54,7 +54,7 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <!-- GA versions verified on Maven Central, 2026-07-24 -->
     <spring-boot.version>4.1.0</spring-boot.version>
-    <mcp-sdk.version>2.0.0</mcp-sdk.version>
+    <mcp-sdk.version>2.2.0</mcp-sdk.version>
     <junit.version>6.1.2</junit.version>
     <mockito.version>5.23.0</mockito.version>
     <testcontainers.version>2.0.5</testcontainers.version>

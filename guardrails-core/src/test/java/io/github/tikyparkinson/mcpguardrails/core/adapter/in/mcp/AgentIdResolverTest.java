@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.server.McpAsyncServerExchange;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
@@ -77,6 +78,21 @@ class AgentIdResolverTest {
   void shouldResolveUnknownWhenExchangeIsNull() {
     // given / when / then
     assertEquals("unknown", AgentIdResolver.clientInfoName().resolve(null).value());
+  }
+
+  @Test
+  void shouldDelegateAsyncResolutionToCustomLambdaWithoutFallingBackToClientInfo() {
+    // given: a custom lambda resolver reading an authenticated principal (H-03 + H-04)
+    AgentIdResolver custom =
+        ex -> new AgentId(ex == null ? "anon" : String.valueOf(ex.transportContext().get("sub")));
+    McpAsyncServerExchange asyncExchange = mock(McpAsyncServerExchange.class);
+    when(asyncExchange.getClientInfo()).thenReturn(new McpSchema.Implementation("spoofed", "1"));
+    when(asyncExchange.transportContext())
+        .thenReturn(McpTransportContext.create(Map.of("sub", "real-principal")));
+
+    // when / then: async call invokes the custom lambda, never spoofable clientInfo.name
+    assertEquals("real-principal", custom.resolveAsync(asyncExchange).value());
+    assertEquals("anon", custom.resolveAsync(null).value());
   }
 
   @Test

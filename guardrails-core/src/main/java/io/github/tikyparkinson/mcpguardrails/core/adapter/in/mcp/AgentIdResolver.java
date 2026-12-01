@@ -41,12 +41,12 @@ public interface AgentIdResolver {
   /**
    * Resolves the calling agent from an asynchronous MCP exchange.
    *
-   * <p>The default reads {@code clientInfo.name} from the async exchange so lambdas written against
-   * {@link #resolve(McpSyncServerExchange)} remain source-compatible; resolvers that extract an
-   * authenticated principal from the transport context override both methods.
+   * <p>Wraps the async exchange in {@link McpSyncServerExchange} and delegates to {@link
+   * #resolve(McpSyncServerExchange)} so custom lambdas (for example reading an authenticated
+   * principal from {@link McpTransportContext}) are never silently bypassed on async tools.
    */
   default AgentId resolveAsync(McpAsyncServerExchange exchange) {
-    return fromClientInfo(exchange == null ? null : exchange.getClientInfo());
+    return resolve(exchange == null ? null : new McpSyncServerExchange(exchange));
   }
 
   /**
@@ -118,11 +118,6 @@ public interface AgentIdResolver {
 
     @Override
     public AgentId resolve(McpSyncServerExchange exchange) {
-      return fromContext(exchange == null ? null : exchange.transportContext(), contextKey);
-    }
-
-    @Override
-    public AgentId resolveAsync(McpAsyncServerExchange exchange) {
       return fromContext(exchange == null ? null : exchange.transportContext(), contextKey);
     }
   }

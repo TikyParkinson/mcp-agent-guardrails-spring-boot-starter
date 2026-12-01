@@ -21,12 +21,9 @@ import io.github.tikyparkinson.mcpguardrails.anomaly.domain.AnomalySignal;
 import io.github.tikyparkinson.mcpguardrails.anomaly.domain.NoAnomaly;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.out.Guardrail;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
-import io.github.tikyparkinson.mcpguardrails.core.domain.DecisionCombiner;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
 import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailDecision;
-import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailEvaluation;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
-import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -62,12 +59,8 @@ public final class AnomalyGuardrail implements Guardrail {
   }
 
   @Override
-  public GuardrailDecision evaluate(
-      ToolInvocationContext context, List<GuardrailEvaluation> priorEvaluations) {
-    if (DecisionCombiner.hasDeny(priorEvaluations)) {
-      return new Allow("skipped: invocation already denied by an earlier guardrail");
-    }
-    return evaluate(context);
+  public boolean skipAfterDeny() {
+    return true;
   }
 
   /**

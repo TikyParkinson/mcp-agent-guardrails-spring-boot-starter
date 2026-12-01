@@ -17,14 +17,11 @@ package io.github.tikyparkinson.mcpguardrails.ratelimit.adapter.in.chain;
 
 import io.github.tikyparkinson.mcpguardrails.core.application.port.out.Guardrail;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
-import io.github.tikyparkinson.mcpguardrails.core.domain.DecisionCombiner;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Deny;
 import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailDecision;
-import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailEvaluation;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.ratelimit.application.port.in.CheckRateLimitUseCase;
 import io.github.tikyparkinson.mcpguardrails.ratelimit.domain.RateLimitStatus;
-import java.util.List;
 import java.util.Objects;
 
 /**
@@ -56,12 +53,8 @@ public final class RateLimitGuardrail implements Guardrail {
   }
 
   @Override
-  public GuardrailDecision evaluate(
-      ToolInvocationContext context, List<GuardrailEvaluation> priorEvaluations) {
-    if (DecisionCombiner.hasDeny(priorEvaluations)) {
-      return new Allow("skipped: invocation already denied by an earlier guardrail");
-    }
-    return evaluate(context);
+  public boolean skipAfterDeny() {
+    return true;
   }
 
   @Override

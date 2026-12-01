@@ -203,6 +203,47 @@ class GuardrailChainTest {
   }
 
   @Test
+  void shouldSkipGuardrailMarkedSkipAfterDenyWhenEarlierGuardrailDenied() {
+    // given: a stateful guardrail opting into skipAfterDeny()
+    Guardrail stateful =
+        new Guardrail() {
+          @Override
+          public String name() {
+            return "stateful";
+          }
+
+          @Override
+          public int order() {
+            return 10;
+          }
+
+          @Override
+          public boolean skipAfterDeny() {
+            return true;
+          }
+
+          @Override
+          public GuardrailDecision evaluate(ToolInvocationContext context) {
+            return new Allow("ran");
+          }
+        };
+
+    // when an earlier guardrail denies -> skipped without invoking evaluate(context)
+    ChainVerdict denied =
+        new GuardrailChain(List.of(guardrail("authz", 0, ctx -> new Deny("no")), stateful))
+            .evaluate(CONTEXT);
+    assertEquals(
+        new Allow("skipped: invocation already denied by an earlier guardrail"),
+        denied.evaluations().get(1).decision());
+
+    // when earlier guardrails allow -> runs normally
+    ChainVerdict allowed =
+        new GuardrailChain(List.of(guardrail("authz", 0, ctx -> new Allow()), stateful))
+            .evaluate(CONTEXT);
+    assertEquals(new Allow("ran"), allowed.evaluations().get(1).decision());
+  }
+
+  @Test
   void shouldDefaultToOrderZeroWhenGuardrailDoesNotOverrideIt() {
     // given: SPI contract — order() defaults to 0
     Guardrail minimal =

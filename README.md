@@ -50,7 +50,7 @@ Add the starter — that is all it takes:
 <dependency>
   <groupId>io.github.tikyparkinson</groupId>
   <artifactId>mcp-guardrails-spring-boot-starter</artifactId>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
 </dependency>
 ```
 

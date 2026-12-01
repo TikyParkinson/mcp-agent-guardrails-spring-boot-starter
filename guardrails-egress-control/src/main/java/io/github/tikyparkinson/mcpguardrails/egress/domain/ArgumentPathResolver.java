@@ -47,9 +47,24 @@ public final class ArgumentPathResolver {
   private static List<String> valuesOf(Object value) {
     return switch (value) {
       case String text -> text.isBlank() ? List.of() : List.of(text);
-      case List<?> list ->
-          list.stream().filter(String.class::isInstance).map(String.class::cast).toList();
+      case List<?> list -> listValuesOf(list);
       case null, default -> List.of();
     };
+  }
+
+  /**
+   * Fails closed on heterogeneous or blank list entries: dropping non-string elements silently
+   * would let an obfuscated destination hide inside a list alongside an allowlisted string.
+   */
+  private static List<String> listValuesOf(List<?> list) {
+    if (list.isEmpty()) {
+      return List.of();
+    }
+    for (Object element : list) {
+      if (!(element instanceof String text) || text.isBlank()) {
+        return List.of();
+      }
+    }
+    return list.stream().map(String.class::cast).toList();
   }
 }

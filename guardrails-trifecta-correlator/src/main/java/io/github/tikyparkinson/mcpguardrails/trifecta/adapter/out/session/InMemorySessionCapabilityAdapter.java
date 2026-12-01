@@ -46,8 +46,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class InMemorySessionCapabilityAdapter implements SessionCapabilityPort {
 
+  /** Default cap on distinct sessions tracked in memory at once. */
+  public static final int DEFAULT_MAX_SESSIONS = 10_000;
+
   private final Duration idleTimeout;
   private final Duration maxDuration;
+  private final int maxSessions;
   private final Map<SessionId, SessionCapabilities> sessions = new ConcurrentHashMap<>();
 
   /**
@@ -56,6 +60,17 @@ public final class InMemorySessionCapabilityAdapter implements SessionCapability
    *     no shorter than {@code idleTimeout}
    */
   public InMemorySessionCapabilityAdapter(Duration idleTimeout, Duration maxDuration) {
+    this(idleTimeout, maxDuration, DEFAULT_MAX_SESSIONS);
+  }
+
+  /**
+   * @param idleTimeout how long without invocations before a session is forgotten; must be positive
+   * @param maxDuration how long a session may live from its first invocation; must be positive and
+   *     no shorter than {@code idleTimeout}
+   * @param maxSessions cap on distinct sessions held in memory; must be at least 1
+   */
+  public InMemorySessionCapabilityAdapter(
+      Duration idleTimeout, Duration maxDuration, int maxSessions) {
     requirePositive(idleTimeout, "idleTimeout");
     requirePositive(maxDuration, "maxDuration");
     if (maxDuration.compareTo(idleTimeout) < 0) {
@@ -63,8 +78,12 @@ public final class InMemorySessionCapabilityAdapter implements SessionCapability
           "maxDuration (%s) must not be shorter than idleTimeout (%s)"
               .formatted(maxDuration, idleTimeout));
     }
+    if (maxSessions < 1) {
+      throw new IllegalArgumentException("maxSessions must be at least 1, was " + maxSessions);
+    }
     this.idleTimeout = idleTimeout;
     this.maxDuration = maxDuration;
+    this.maxSessions = maxSessions;
   }
 
   /**
@@ -78,6 +97,7 @@ public final class InMemorySessionCapabilityAdapter implements SessionCapability
     Objects.requireNonNull(sessionId, "sessionId");
     Objects.requireNonNull(capabilities, "capabilities");
     Objects.requireNonNull(occurredAt, "occurredAt");
+    ensureCapacity(sessionId, occurredAt);
     AtomicBoolean completeBefore = new AtomicBoolean();
     SessionCapabilities merged =
         sessions.compute(
@@ -90,6 +110,17 @@ public final class InMemorySessionCapabilityAdapter implements SessionCapability
                   : alive.plus(capabilities, occurredAt);
             });
     return new SessionAccumulation(merged, completeBefore.get());
+  }
+
+  private void ensureCapacity(SessionId sessionId, Instant now) {
+    if (sessions.containsKey(sessionId) || sessions.size() < maxSessions) {
+      return;
+    }
+    sessions.entrySet().removeIf(entry -> expired(entry.getValue(), now));
+    if (sessions.size() >= maxSessions) {
+      throw new IllegalStateException(
+          "in-memory session capability capacity reached (" + maxSessions + ")");
+    }
   }
 
   @Override

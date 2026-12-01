@@ -26,7 +26,7 @@ jobs:
       pull-requests: write # sticky summary comment
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -111,11 +111,11 @@ jobs:
       pull-requests: write # fallback comment with the changelog block
     steps:
       - name: Checkout PR branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
-          token: ${{ secrets.CHANGELOG_BOT_TOKEN || github.token }}
+          token: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.CHANGELOG_BOT_TOKEN || github.token }}
 
       - name: Collect commits and update changelog
         env:
@@ -123,7 +123,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          HAS_BOT_TOKEN: ${{ secrets.CHANGELOG_BOT_TOKEN != '' }}
+          HAS_BOT_TOKEN: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.CHANGELOG_BOT_TOKEN != '' }}
         run: |
           python3 - <<'EOF'
           import os, re, subprocess, sys

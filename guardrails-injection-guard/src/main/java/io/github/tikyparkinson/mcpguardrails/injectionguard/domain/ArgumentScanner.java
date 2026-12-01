@@ -61,11 +61,7 @@ public final class ArgumentScanner {
       this.budget = budget;
     }
 
-    /**
-     * Asked once per element by the two loops below, which is every point where the walk can grow.
-     * {@link #scanValue} does not repeat the question: nothing between a loop's check and its call
-     * increases the count, so a second check there could never be true.
-     */
+    /** Checks whether the node budget has been reached, marking the walk incomplete when it has. */
     private boolean exhausted() {
       if (visited >= budget.maxNodes()) {
         complete = false;
@@ -79,6 +75,9 @@ public final class ArgumentScanner {
         complete = false;
         return;
       }
+      if (exhausted()) {
+        return;
+      }
       switch (value) {
         case String text -> applyRules(path, text);
         case Map<?, ?> map -> scanMapEntries(path, map, depth);
@@ -89,15 +88,30 @@ public final class ArgumentScanner {
       }
     }
 
+    /**
+     * Scans both map keys and map values: an injected instruction placed in a field name is still
+     * attacker-controlled text. Key findings report a positional placeholder rather than the raw
+     * key so injected text never leaks into decision reasons or the audit log.
+     */
     private void scanMapEntries(String path, Map<?, ?> map, int depth) {
+      int keyIndex = 0;
       for (Map.Entry<?, ?> entry : map.entrySet()) {
         if (exhausted()) {
           return;
         }
-        String childPath =
-            path.isEmpty() ? String.valueOf(entry.getKey()) : path + "." + entry.getKey();
+        Object key = entry.getKey();
+        if (key instanceof String keyText) {
+          applyRules(keyPath(path, keyIndex), keyText);
+        }
+        String childPath = path.isEmpty() ? String.valueOf(key) : path + "." + key;
         scanValue(childPath, entry.getValue(), depth + 1);
+        keyIndex++;
       }
+    }
+
+    private static String keyPath(String parentPath, int keyIndex) {
+      String marker = "{key#" + keyIndex + "}";
+      return parentPath.isEmpty() ? marker : parentPath + "." + marker;
     }
 
     private void scanList(String path, List<?> list, int depth) {

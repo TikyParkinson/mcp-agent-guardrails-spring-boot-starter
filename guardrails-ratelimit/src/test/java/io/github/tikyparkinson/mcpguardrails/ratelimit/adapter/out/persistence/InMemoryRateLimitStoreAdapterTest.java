@@ -102,6 +102,41 @@ class InMemoryRateLimitStoreAdapterTest {
   }
 
   @Test
+  void shouldPurgeExpiredWindowsAndEnforceCapacityCapWhenStoreIsFull() {
+    // given: a bounded store holding two entries in WINDOW_A (H-06)
+    InMemoryRateLimitStoreAdapter bounded = new InMemoryRateLimitStoreAdapter(2);
+    bounded.incrementAndCount("agent-1", "search", WINDOW_A);
+    bounded.incrementAndCount("agent-2", "search", WINDOW_A);
+    assertEquals(2, bounded.trackedEntries());
+
+    // when: a third distinct key arrives in the same active window
+    // then: store fails closed instead of growing unbounded or evicting active counters
+    assertThrows(
+        IllegalStateException.class,
+        () -> bounded.incrementAndCount("agent-3", "search", WINDOW_A));
+
+    // when: a newer window starts, expired entries are purged to admit the new key
+    assertEquals(1L, bounded.incrementAndCount("agent-3", "search", WINDOW_B));
+    assertEquals(1, bounded.trackedEntries());
+  }
+
+  @Test
+  void shouldKeepExistingWindowCounterWhenOutOfOrderEarlierWindowArrives() {
+    // given
+    store.incrementAndCount("agent-1", "search", WINDOW_B);
+
+    // when: an out-of-order call stamped with an earlier window arrives
+    // then: count still increments conservatively rather than resetting to 1
+    assertEquals(2L, store.incrementAndCount("agent-1", "search", WINDOW_A));
+  }
+
+  @Test
+  void shouldRejectNonPositiveMaxEntriesWhenConstructed() {
+    // given / when / then
+    assertThrows(IllegalArgumentException.class, () -> new InMemoryRateLimitStoreAdapter(0));
+  }
+
+  @Test
   void shouldRejectNullInputsWhenIncrementing() {
     // given / when / then
     assertThrows(NullPointerException.class, () -> store.incrementAndCount(null, "tool", WINDOW_A));

@@ -68,8 +68,9 @@ public class GuardrailsToolIntegrityAutoConfiguration {
 
   @Bean
   @ConditionalOnMissingBean
-  public VerifyToolIntegrityUseCase verifyToolIntegrityUseCase(ToolBaselineStorePort store) {
-    return new VerifyToolIntegrityService(store);
+  public VerifyToolIntegrityUseCase verifyToolIntegrityUseCase(
+      ToolBaselineStorePort store, GuardrailsToolIntegrityProperties properties) {
+    return new VerifyToolIntegrityService(store, properties.scanOnFirstUse());
   }
 
   @Bean
@@ -80,6 +81,10 @@ public class GuardrailsToolIntegrityAutoConfiguration {
       ToolDefinitionCatalogPort catalog,
       GuardrailsToolIntegrityProperties properties) {
     return new ToolIntegrityGuardrail(
-        verify, catalog, properties.onMismatch(), properties.onUnknownDefinition());
+        verify,
+        catalog,
+        properties.onMismatch(),
+        properties.onUnknownDefinition(),
+        properties.onPoisonedDefinition());
   }
 }

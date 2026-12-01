@@ -109,27 +109,56 @@ public final class TextNormalizer {
           Map.entry('\u03A5', 'Y'),
           Map.entry('\u03A7', 'X'));
 
+  private static final int COMBINING_GRAPHEME_JOINER = 0x034F;
+  private static final int VARIATION_SELECTOR_START = 0xFE00;
+  private static final int VARIATION_SELECTOR_END = 0xFE0F;
+  private static final int VARIATION_SELECTOR_SUPP_START = 0xE0100;
+  private static final int VARIATION_SELECTOR_SUPP_END = 0xE01EF;
+
   private TextNormalizer() {}
 
   /**
    * Returns the text folded for comparison. Never null.
    *
-   * <p>Character positions are preserved. NFKC can change the length — a {@code ﬁ} ligature becomes
-   * two characters — and when it does, the original text is kept instead. Findings do not carry
-   * offsets today, but the day one does, a shifted position would point at the wrong character and
-   * nobody would connect it to a normalization written months earlier.
+   * <p>Invisible format characters (zero-width spaces/joiners, soft hyphens, bidi overrides,
+   * Unicode tag characters and variation selectors) are stripped before NFKC normalization so they
+   * cannot split keywords or smuggle hidden instructions, and NFKC is never reverted when ligatures
+   * expand — reverting on length change let a single ligature disable NFKC across the whole input.
    */
   public static String normalize(String text) {
     Objects.requireNonNull(text, "text");
-    String folded = Normalizer.normalize(text, Normalizer.Form.NFKC);
-    if (codePoints(folded) != codePoints(text)) {
-      folded = text;
-    }
+    String stripped = stripInvisibles(text);
+    String folded = Normalizer.normalize(stripped, Normalizer.Form.NFKC);
     return foldConfusables(folded);
   }
 
-  private static int codePoints(String text) {
-    return text.codePointCount(0, text.length());
+  private static String stripInvisibles(String text) {
+    StringBuilder cleaned = null;
+    int index = 0;
+    while (index < text.length()) {
+      int codePoint = text.codePointAt(index);
+      if (isInvisible(codePoint)) {
+        if (cleaned == null) {
+          cleaned = new StringBuilder(text.length());
+          cleaned.append(text, 0, index);
+        }
+      } else if (cleaned != null) {
+        cleaned.appendCodePoint(codePoint);
+      }
+      index += Character.charCount(codePoint);
+    }
+    return cleaned == null ? text : cleaned.toString();
+  }
+
+  private static boolean isInvisible(int codePoint) {
+    return Character.getType(codePoint) == Character.FORMAT
+        || codePoint == COMBINING_GRAPHEME_JOINER
+        || isVariationSelector(codePoint);
+  }
+
+  private static boolean isVariationSelector(int codePoint) {
+    return (codePoint >= VARIATION_SELECTOR_START && codePoint <= VARIATION_SELECTOR_END)
+        || (codePoint >= VARIATION_SELECTOR_SUPP_START && codePoint <= VARIATION_SELECTOR_SUPP_END);
   }
 
   private static String foldConfusables(String text) {

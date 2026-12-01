@@ -53,8 +53,12 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class InMemoryInvocationHistoryAdapter implements InvocationHistoryPort {
 
+  /** Default cap on distinct agents tracked in memory at once. */
+  public static final int DEFAULT_MAX_AGENTS = 10_000;
+
   private final Duration retention;
   private final int maxRecordsPerAgent;
+  private final int maxAgents;
   private final Map<String, AgentWindow> windows = new ConcurrentHashMap<>();
 
   /**
@@ -62,6 +66,16 @@ public final class InMemoryInvocationHistoryAdapter implements InvocationHistory
    * @param maxRecordsPerAgent cap on detailed records per agent; must be at least 1
    */
   public InMemoryInvocationHistoryAdapter(Duration retention, int maxRecordsPerAgent) {
+    this(retention, maxRecordsPerAgent, DEFAULT_MAX_AGENTS);
+  }
+
+  /**
+   * @param retention how long anything is kept, records and summary alike; must be positive
+   * @param maxRecordsPerAgent cap on detailed records per agent; must be at least 1
+   * @param maxAgents cap on distinct agents held in memory; must be at least 1
+   */
+  public InMemoryInvocationHistoryAdapter(
+      Duration retention, int maxRecordsPerAgent, int maxAgents) {
     Objects.requireNonNull(retention, "retention");
     if (retention.isZero() || retention.isNegative()) {
       throw new IllegalArgumentException("retention must be positive, was " + retention);
@@ -70,16 +84,32 @@ public final class InMemoryInvocationHistoryAdapter implements InvocationHistory
       throw new IllegalArgumentException(
           "maxRecordsPerAgent must be at least 1, was " + maxRecordsPerAgent);
     }
+    if (maxAgents < 1) {
+      throw new IllegalArgumentException("maxAgents must be at least 1, was " + maxAgents);
+    }
     this.retention = retention;
     this.maxRecordsPerAgent = maxRecordsPerAgent;
+    this.maxAgents = maxAgents;
   }
 
   @Override
   public void append(InvocationRecord invocation) {
     Objects.requireNonNull(invocation, "invocation");
+    ensureCapacity(invocation.agentId(), invocation.occurredAt());
     AgentWindow window =
         windows.computeIfAbsent(invocation.agentId(), unusedKey -> new AgentWindow());
     window.add(invocation, retention, maxRecordsPerAgent);
+  }
+
+  private void ensureCapacity(String agentId, Instant now) {
+    if (windows.containsKey(agentId) || windows.size() < maxAgents) {
+      return;
+    }
+    windows.entrySet().removeIf(entry -> entry.getValue().isExpired(now, retention));
+    if (windows.size() >= maxAgents) {
+      throw new IllegalStateException(
+          "in-memory invocation history capacity reached (" + maxAgents + ")");
+    }
   }
 
   @Override
@@ -137,6 +167,11 @@ public final class InMemoryInvocationHistoryAdapter implements InvocationHistory
         }
       }
       return new AgentHistory(withinWindow, baselineTools, baselineCount);
+    }
+
+    synchronized boolean isExpired(Instant now, Duration retention) {
+      expire(now, retention);
+      return records.isEmpty() && foldedCount == 0L;
     }
 
     private void fold(InvocationRecord invocation) {

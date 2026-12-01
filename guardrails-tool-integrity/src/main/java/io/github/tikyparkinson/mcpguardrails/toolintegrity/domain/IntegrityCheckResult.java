@@ -16,4 +16,5 @@
 package io.github.tikyparkinson.mcpguardrails.toolintegrity.domain;
 
 /** Outcome of verifying a tool definition against its stored baseline. */
-public sealed interface IntegrityCheckResult permits BaselineEstablished, Match, Mismatch {}
+public sealed interface IntegrityCheckResult
+    permits BaselineEstablished, Match, Mismatch, PoisonedDefinition {}

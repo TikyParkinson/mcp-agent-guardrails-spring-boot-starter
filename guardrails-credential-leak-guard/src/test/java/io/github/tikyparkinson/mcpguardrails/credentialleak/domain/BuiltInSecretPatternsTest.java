@@ -113,6 +113,60 @@ class BuiltInSecretPatternsTest {
   }
 
   @Test
+  void shouldRedactEntirePemPrivateKeyBodyAndFooterWhenRedacting() {
+    // given: a full multi-line PEM block with surrounding harmless text (H-01)
+    String pem =
+        """
+        before
+        -----BEGIN RSA PRIVATE KEY-----
+        Proc-Type: 4,ENCRYPTED
+        DEK-Info: AES-128-CBC,0123456789ABCDEF
+
+        MIIEpAIBAAKCAQEAsecretBodyLineOne1234567890+/=
+        secretBodyLineTwo0987654321==
+        -----END RSA PRIVATE KEY-----
+        after""";
+
+    // when
+    RedactedText redacted = redact(pem);
+
+    // then: header, body and footer are gone; surrounding text survives
+    assertEquals("before\n[REDACTED:private-key-block]\nafter", redacted.sanitizedText());
+    assertFalse(redacted.sanitizedText().contains("secretBodyLineOne"));
+    assertFalse(redacted.sanitizedText().contains("END RSA PRIVATE KEY"));
+  }
+
+  @Test
+  void shouldRedactTruncatedPemBodyWithoutEatingFollowingProse() {
+    // given: a PEM key truncated before its END footer, followed by prose
+    String truncated =
+        """
+        -----BEGIN OPENSSH PRIVATE KEY-----
+        b3BlbnNzaC1rZXktdjEAAAAABG5vbmU=
+        ordinary trailing sentence""";
+
+    // when
+    RedactedText redacted = redact(truncated);
+
+    // then
+    assertEquals(
+        "[REDACTED:private-key-block]ordinary trailing sentence", redacted.sanitizedText());
+    assertFalse(redacted.sanitizedText().contains("b3BlbnNzaC1rZXktdjE"));
+  }
+
+  @Test
+  void shouldSurviveHostileUnterminatedPemWithoutBacktracking() {
+    // given: a large base64-like block broken by non-base64 at the end
+    String hostile = "-----BEGIN PRIVATE KEY-----\n" + "A".repeat(50_000) + "!";
+
+    // when
+    RedactedText redacted = redact(hostile);
+
+    // then: still detects the header cleanly in linear time
+    assertEquals(1, redacted.findings().size());
+  }
+
+  @Test
   void shouldLeaveNoTraceOfTheValueWhenRedactingAConnectionString() {
     // given / when
     String sanitized = redact("postgresql://admin:s3cr3t@db:5432/app").sanitizedText();

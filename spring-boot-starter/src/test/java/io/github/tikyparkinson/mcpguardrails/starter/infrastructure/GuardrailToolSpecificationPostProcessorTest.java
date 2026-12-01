@@ -104,6 +104,41 @@ class GuardrailToolSpecificationPostProcessorTest {
   }
 
   @Test
+  void shouldDecorateSingleAsyncToolSpecificationWhenBeanMatches() {
+    // given: async MCP tools must be guarded just like sync ones (H-04)
+    McpServerFeatures.AsyncToolSpecification original = asyncToolSpec("async_alpha");
+
+    // when
+    Object processed = processor.postProcessAfterInitialization(original, "async_alpha");
+
+    // then
+    McpServerFeatures.AsyncToolSpecification decorated =
+        assertInstanceOf(McpServerFeatures.AsyncToolSpecification.class, processed);
+    assertNotSame(original, decorated);
+    assertSame(original.tool(), decorated.tool());
+  }
+
+  @Test
+  void shouldDecorateEveryElementWhenListOfAsyncToolSpecifications() {
+    // given
+    List<McpServerFeatures.AsyncToolSpecification> original =
+        List.of(asyncToolSpec("async_alpha"), asyncToolSpec("async_beta"));
+
+    // when
+    Object processed = processor.postProcessAfterInitialization(original, "asyncTools");
+
+    // then
+    List<?> decorated = assertInstanceOf(List.class, processed);
+    assertEquals(2, decorated.size());
+    for (int i = 0; i < 2; i++) {
+      assertNotSame(original.get(i), decorated.get(i));
+      assertSame(
+          original.get(i).tool(),
+          ((McpServerFeatures.AsyncToolSpecification) decorated.get(i)).tool());
+    }
+  }
+
+  @Test
   void shouldLeaveUnrelatedBeanUntouchedWhenProcessed() {
     // given
     Object unrelated = new Object();
@@ -120,6 +155,18 @@ class GuardrailToolSpecificationPostProcessorTest {
                 io.modelcontextprotocol.spec.McpSchema.CallToolResult.builder()
                     .addTextContent("ran")
                     .build())
+        .build();
+  }
+
+  private static McpServerFeatures.AsyncToolSpecification asyncToolSpec(String name) {
+    return McpServerFeatures.AsyncToolSpecification.builder()
+        .tool(io.modelcontextprotocol.spec.McpSchema.Tool.builder(name).build())
+        .callHandler(
+            (exchange, request) ->
+                reactor.core.publisher.Mono.just(
+                    io.modelcontextprotocol.spec.McpSchema.CallToolResult.builder()
+                        .addTextContent("ran")
+                        .build()))
         .build();
   }
 

@@ -189,6 +189,47 @@ class ArgumentScannerTest {
   }
 
   @Test
+  void shouldDetectInjectionsHiddenInMapKeysWithoutLeakingRawKeyInPath() {
+    // given: an injection payload smuggled as a top-level and nested map key (C-03)
+    Map<Object, Object> nested = new HashMap<>();
+    nested.put("evil payload", "harmless");
+    nested.put(123, "ok");
+    Map<String, Object> arguments = Map.of("sketchy", "ok", "outer", nested);
+
+    // when
+    ScanResult result = ArgumentScanner.scan(arguments, RULES);
+
+    // then: both keys are caught and neither reported path echoes the raw key text
+    assertEquals(2, result.findings().size());
+    assertTrue(
+        result.findings().stream()
+            .anyMatch(
+                f ->
+                    f.ruleId().equals("sus")
+                        && f.argumentPath().startsWith("{key#")
+                        && !f.argumentPath().contains("sketchy")));
+    assertTrue(
+        result.findings().stream()
+            .anyMatch(
+                f ->
+                    f.ruleId().equals("evil")
+                        && f.argumentPath().startsWith("outer.{key#")
+                        && !f.argumentPath().contains("evil payload")));
+  }
+
+  @Test
+  void shouldStopBeforeScanningValueWhenKeyExhaustsSingleNodeBudget() {
+    // given: a 1-node budget consumed by the map key itself
+    // when
+    ScanResult result =
+        ArgumentScanner.scan(Map.of("field", "evil payload"), RULES, new ScanBudget(1, 64));
+
+    // then: the value was not scanned, so the walk reports incomplete and the guardrail denies
+    assertTrue(result.clean());
+    assertFalse(result.complete());
+  }
+
+  @Test
   void shouldRejectNullInputsWhenScanning() {
     // given / when / then
     assertThrows(NullPointerException.class, () -> ArgumentScanner.scan(null, RULES));

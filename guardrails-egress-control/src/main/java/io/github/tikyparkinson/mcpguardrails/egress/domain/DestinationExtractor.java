@@ -17,8 +17,10 @@ package io.github.tikyparkinson.mcpguardrails.egress.domain;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -42,7 +44,11 @@ public final class DestinationExtractor {
    */
   private static final Pattern LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]*[a-z0-9])?");
 
-  private static final Pattern IPV6 = Pattern.compile("\\[?[0-9a-f:]+]?");
+  private static final Pattern IPV6 = Pattern.compile("[0-9a-f]*+:[0-9a-f:]++");
+
+  private static final Set<String> ALLOWED_URI_SCHEMES = Set.of("http", "https");
+
+  private static final String NOT_A_HOST = "not-a-host";
 
   private DestinationExtractor() {}
 
@@ -53,28 +59,76 @@ public final class DestinationExtractor {
     if (candidate.isEmpty()) {
       return new NotDeterminable("empty");
     }
-    Optional<String> uriHost = hostOfUri(candidate);
-    if (uriHost.isPresent()) {
-      return new Extracted(Destination.of(uriHost.get()));
+    if (looksLikeUri(candidate)) {
+      return extractFromUri(candidate);
     }
-    int at = candidate.lastIndexOf('@');
-    String bare = at >= 0 ? candidate.substring(at + 1) : candidate;
-    String normalized = Destination.normalize(bare);
-    if (isHost(normalized)) {
-      return new Extracted(new Destination(normalized));
+    if (candidate.indexOf('@') >= 0) {
+      return extractFromEmail(candidate);
     }
-    return new NotDeterminable("not-a-host");
+    return extractFromHost(candidate);
   }
 
   /**
-   * The host of the value when it is a URL with one.
+   * Anything carrying a scheme authority ({@code ://}) or protocol-relative authority ({@code //})
+   * must be parsed strictly as a URI and never fall back to email extraction. Otherwise a malformed
+   * URL such as {@code https://evil.com\@allowed.com} or one containing a space before
+   * {@code @allowed.com} would fail {@link URI} parsing and slip through as an email to {@code
+   * allowed.com}.
+   */
+  private static boolean looksLikeUri(String candidate) {
+    return candidate.contains("://") || candidate.startsWith("//");
+  }
+
+  private static DestinationExtraction extractFromUri(String candidate) {
+    return hostOfUri(candidate)
+        .map(DestinationExtractor::extractFromHost)
+        .orElseGet(() -> new NotDeterminable(NOT_A_HOST));
+  }
+
+  private static DestinationExtraction extractFromEmail(String candidate) {
+    int at = candidate.lastIndexOf('@');
+    if (at <= 0 || !isPlausibleLocalPart(candidate.substring(0, at))) {
+      return new NotDeterminable(NOT_A_HOST);
+    }
+    return extractFromHost(candidate.substring(at + 1));
+  }
+
+  private static boolean isPlausibleLocalPart(String localPart) {
+    for (int i = 0; i < localPart.length(); i++) {
+      char ch = localPart.charAt(i);
+      if (Character.isWhitespace(ch) || Character.isISOControl(ch) || isUriDelimiter(ch)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean isUriDelimiter(char ch) {
+    return ch == ':' || ch == '/' || ch == '\\' || ch == '?' || ch == '#';
+  }
+
+  private static DestinationExtraction extractFromHost(String rawHost) {
+    String normalized = Destination.normalize(rawHost);
+    return isHost(normalized)
+        ? new Extracted(new Destination(normalized))
+        : new NotDeterminable(NOT_A_HOST);
+  }
+
+  /**
+   * The host of the value when it is an HTTP(S) or protocol-relative URL with one.
    *
-   * <p>Empty covers both failures of the parser and the ones it reports without complaining: an
-   * internationalized host makes {@code getHost()} yield nothing at all.
+   * <p>Dangerous schemes such as {@code file://}, {@code gopher://} or {@code dict://} are rejected
+   * even when their host appears on the allowlist. Empty also covers parser failures and
+   * internationalized hosts where {@code getHost()} yields nothing.
    */
   private static Optional<String> hostOfUri(String candidate) {
     try {
-      return Optional.ofNullable(new URI(candidate).getHost());
+      URI uri = new URI(candidate);
+      String scheme = uri.getScheme();
+      if (scheme != null && !ALLOWED_URI_SCHEMES.contains(scheme.toLowerCase(Locale.ROOT))) {
+        return Optional.empty();
+      }
+      return Optional.ofNullable(uri.getHost());
     } catch (URISyntaxException _) {
       return Optional.empty();
     }

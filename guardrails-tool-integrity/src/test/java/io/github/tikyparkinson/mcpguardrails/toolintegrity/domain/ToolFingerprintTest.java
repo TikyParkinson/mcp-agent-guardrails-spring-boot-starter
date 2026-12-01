@@ -97,6 +97,33 @@ class ToolFingerprintTest {
   }
 
   @Test
+  void shouldNotCollideWhenFieldValuesContainDelimitersOrNullLiteral() {
+    // given: structurally distinct definitions that used to render identically before length
+    // prefixing (M-04)
+    ToolDefinition smuggledTitle =
+        new ToolDefinition("t", "a\ndescription=b", "", Map.of(), Map.of(), Map.of());
+    ToolDefinition splitFields = new ToolDefinition("t", "a", "b\n", Map.of(), Map.of(), Map.of());
+
+    ToolDefinition oneEntry =
+        new ToolDefinition("t", "", "", Map.of("a", "1;b:2"), Map.of(), Map.of());
+    ToolDefinition twoEntries =
+        new ToolDefinition("t", "", "", Map.of("a", "1", "b", "2"), Map.of(), Map.of());
+
+    Map<String, Object> withNull = new LinkedHashMap<>();
+    withNull.put("default", null);
+    ToolDefinition nullDefault =
+        new ToolDefinition("t", "", "", Map.of("inner", withNull), Map.of(), Map.of());
+    ToolDefinition stringNull =
+        new ToolDefinition(
+            "t", "", "", Map.of("inner", Map.of("default", "null")), Map.of(), Map.of());
+
+    // when / then
+    assertNotEquals(ToolFingerprint.of(smuggledTitle), ToolFingerprint.of(splitFields));
+    assertNotEquals(ToolFingerprint.of(oneEntry), ToolFingerprint.of(twoEntries));
+    assertNotEquals(ToolFingerprint.of(nullDefault), ToolFingerprint.of(stringNull));
+  }
+
+  @Test
   void shouldRejectInvalidValuesWhenConstructed() {
     // given / when / then
     assertThrows(IllegalArgumentException.class, () -> new ToolFingerprint("not-hex"));

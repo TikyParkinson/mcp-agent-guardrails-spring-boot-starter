@@ -58,8 +58,9 @@ public class GuardrailsCredentialLeakAutoConfiguration {
 
   @Bean
   @ConditionalOnMissingBean
-  public RedactToolResultUseCase redactToolResultUseCase(SecretPatternSetPort patternSetPort) {
-    return new RedactToolResultService(patternSetPort);
+  public RedactToolResultUseCase redactToolResultUseCase(
+      SecretPatternSetPort patternSetPort, GuardrailsCredentialLeakProperties properties) {
+    return new RedactToolResultService(patternSetPort, properties.toBudget());
   }
 
   @Bean

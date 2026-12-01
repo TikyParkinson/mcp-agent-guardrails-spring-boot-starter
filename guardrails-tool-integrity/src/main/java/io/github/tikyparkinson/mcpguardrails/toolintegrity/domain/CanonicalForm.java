@@ -20,29 +20,31 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Deterministic canonical rendering of a {@link ToolDefinition}.
+ * Deterministic, injective canonical rendering of a {@link ToolDefinition}.
  *
  * <p>Java's immutable maps do not guarantee iteration order across processes, so map keys are
  * sorted explicitly — without this the fingerprint would not be reproducible between restarts and
- * the guardrail would trip on its own baselines. This is a domain rule, not an implementation
- * detail.
+ * the guardrail would trip on its own baselines. Every string and value carries a type tag and
+ * explicit length prefix so embedded delimiters ({@code \n}, {@code :}, {@code ;}) and {@code null}
+ * vs {@code "null"} can never collide into the same pre-hash byte sequence.
  */
 public final class CanonicalForm {
 
   private CanonicalForm() {}
 
-  /** Renders the definition into a canonical, reproducible string. */
+  /** Renders the definition into a canonical, unambiguous string. */
   public static String render(ToolDefinition definition) {
     StringBuilder out = new StringBuilder();
-    out.append("toolName=").append(definition.toolName()).append('\n');
-    out.append("title=").append(definition.title()).append('\n');
-    out.append("description=").append(definition.description()).append('\n');
+    out.append("toolName=");
+    renderString(out, definition.toolName());
+    out.append("title=");
+    renderString(out, definition.title());
+    out.append("description=");
+    renderString(out, definition.description());
     out.append("inputSchema=");
     renderValue(out, definition.inputSchema());
-    out.append('\n');
     out.append("outputSchema=");
     renderValue(out, definition.outputSchema());
-    out.append('\n');
     out.append("annotations=");
     renderValue(out, definition.annotations());
     return out.toString();
@@ -52,30 +54,38 @@ public final class CanonicalForm {
     switch (value) {
       case Map<?, ?> map -> renderMap(out, map);
       case List<?> list -> renderList(out, list);
-      case null -> out.append("null");
-      default -> out.append(value);
+      case String text -> renderString(out, text);
+      case null -> out.append("N:null;");
+      default -> renderScalar(out, value);
     }
+  }
+
+  private static void renderString(StringBuilder out, String text) {
+    out.append('S').append(text.length()).append(':').append(text).append(';');
+  }
+
+  private static void renderScalar(StringBuilder out, Object value) {
+    String rendered = String.valueOf(value);
+    out.append('V').append(rendered.length()).append(':').append(rendered).append(';');
   }
 
   private static void renderMap(StringBuilder out, Map<?, ?> map) {
     TreeMap<String, Object> sorted = new TreeMap<>();
     map.forEach((key, mapValue) -> sorted.put(String.valueOf(key), mapValue));
-    out.append('{');
+    out.append('M').append(sorted.size()).append(":{");
     sorted.forEach(
         (key, mapValue) -> {
-          out.append(key).append(':');
+          renderString(out, key);
           renderValue(out, mapValue);
-          out.append(';');
         });
-    out.append('}');
+    out.append("};");
   }
 
   private static void renderList(StringBuilder out, List<?> list) {
-    out.append('[');
+    out.append('L').append(list.size()).append(":[");
     for (Object element : list) {
       renderValue(out, element);
-      out.append(';');
     }
-    out.append(']');
+    out.append("];");
   }
 }

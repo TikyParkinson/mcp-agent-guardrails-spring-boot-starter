@@ -16,6 +16,7 @@
 package io.github.tikyparkinson.mcpguardrails.starter.infrastructure;
 
 import io.github.tikyparkinson.mcpguardrails.audit.application.port.in.RecordAuditEventUseCase;
+import io.github.tikyparkinson.mcpguardrails.authz.infrastructure.GuardrailsAuthzProperties;
 import io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp.AgentIdResolver;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolInvocationUseCase;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolResultUseCase;
@@ -56,12 +57,16 @@ public class GuardrailsCoreAutoConfiguration {
    */
   private static final Set<String> ESCALATION_CAPABLE =
       Set.of(
+          "tool-integrity",
           "authz",
           "injection-guard",
           "credential-leak",
           "egress-control",
           "anomaly-detector",
           "trifecta-correlator");
+
+  private static final Set<String> IDENTITY_DEPENDENT =
+      Set.of("authz", "ratelimit", "anomaly-detector");
 
   @Bean
   @ConditionalOnMissingBean
@@ -120,22 +125,29 @@ public class GuardrailsCoreAutoConfiguration {
   @Bean
   @ConditionalOnMissingBean
   public ApplicationRunner guardrailsStartupWarningsRunner(
-      List<Guardrail> guardrails, ObjectProvider<EscalationResolver> escalationResolver) {
+      List<Guardrail> guardrails,
+      ObjectProvider<EscalationResolver> escalationResolver,
+      ObjectProvider<GuardrailsAuthzProperties> authzProperties,
+      ObjectProvider<AgentIdResolver> agentIdResolver) {
     return args ->
-        StarterStartupWarnings.of(escalationResolver.getIfAvailable(), escalatingNames(guardrails))
+        StarterStartupWarnings.of(
+                escalationResolver.getIfAvailable(),
+                escalatingNames(guardrails),
+                authzProperties.getIfAvailable(),
+                agentIdResolver.getIfAvailable(),
+                identityDependentNames(guardrails))
             .forEach(LOG::warn);
   }
 
-  /**
-   * Guardrails whose configuration allows an {@code Escalate}. Read from each one's own name rather
-   * than by evaluating them: asking a guardrail to decide at start-up would need an invocation that
-   * does not exist yet.
-   */
   private static List<String> escalatingNames(List<Guardrail> guardrails) {
-    return guardrails.stream()
-        .map(Guardrail::name)
-        .filter(ESCALATION_CAPABLE::contains)
-        .sorted()
-        .toList();
+    return matchingNames(guardrails, ESCALATION_CAPABLE);
+  }
+
+  private static List<String> identityDependentNames(List<Guardrail> guardrails) {
+    return matchingNames(guardrails, IDENTITY_DEPENDENT);
+  }
+
+  private static List<String> matchingNames(List<Guardrail> guardrails, Set<String> group) {
+    return guardrails.stream().map(Guardrail::name).filter(group::contains).sorted().toList();
   }
 }

@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+
+reviews:
+  profile: chill
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+    base_branches:
+      - "^main$"
+
+  path_instructions:
+    - path: "guardrails-*/src/main/java/**/*.java"
+      instructions: |
+        Prioritize authorization regressions and trust boundaries. Check
+        authenticated identity, fail-closed behavior, untrusted tool metadata
+        and results, outbound restrictions, and audit redaction. Flag concrete
+        regressions, not speculative issues or style preferences.
+
+    - path: "spring-boot-starter/src/main/java/**/*.java"
+      instructions: |
+        Check that synchronous and asynchronous tools receive equivalent
+        protection. Review auto-configuration ordering, custom bean back-off,
+        and compatibility of configuration properties.
+
+    - path: "**/src/test/java/**/*.java"
+      instructions: |
+        Prefer JUnit and AssertJ tests without a Spring context unless testing
+        auto-configuration. For denied calls, assert that the tool was never
+        invoked. Cover both the allowed path and rejection cases.

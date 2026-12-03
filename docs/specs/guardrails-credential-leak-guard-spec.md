@@ -78,10 +78,10 @@ record SecretPattern(String id, Pattern pattern, SecretSeverity severity, int se
 /**
  * Hallazgo. NUNCA contiene el valor detectado ni un fragmento suyo: solo qué patrón saltó y
  * dónde. Es lo que hace que este guardrail no reintroduzca la fuga que previene.
- * location: ruta del valor, p. ej. "arguments.token", "arguments.items[2]",
- *           "result.text[0]", "result.structured.connection".
+ * location: ruta posicional, p. ej. "arguments.{value#0}", "arguments.{value#1}[2]",
+ *           "result.text[0]", "result.structured.{value#0}{key#1}".
  * Invariantes: patternId y location no blank; severity no null.
- * Derivados: describe() -> "patternId@location" (ej. "openai-api-key@arguments.token"), la forma
+ * Derivados: describe() -> "patternId@location" (ej. "openai-api-key@arguments.{value#0}"), la forma
  *            compacta que los adaptadores usan para construir el motivo de una decisión (§5.1 y
  *            §5.2). Sigue sin exponer el valor detectado.
  */
@@ -93,7 +93,7 @@ record SecretFinding(String patternId, SecretSeverity severity, String location)
  * Derivados: clean() == findings.isEmpty();
  *            highestSeverity() -> Optional<SecretSeverity> (CONFIRMED > SUSPECTED).
  */
-record SecretScanResult(List<SecretFinding> findings) {}
+record SecretScanResult(List<SecretFinding> findings, boolean complete) {}
 
 /**
  * Texto ya saneado más los hallazgos que lo justifican.
@@ -104,10 +104,14 @@ record RedactedText(String sanitizedText, List<SecretFinding> findings) {}
 /**
  * Aplanador de estructuras arbitrarias a pares (ruta, texto), compartido por el escaneo de
  * argumentos y el de structuredContent. Clase final ValueFlattener:
- *   static List<FlattenedValue> flatten(Map<String, Object> values)
- * Recorre Map y List recursivamente hasta profundidad 8 (más profundo se ignora, para acotar
- * bombas de anidamiento); toma los String; ignora números, booleanos y null.
- * Rutas estilo "token", "db.password", "items[2]".
+ *   static FlattenedArguments flatten(Map<String, Object> values)
+ * Recorre Map y List con un presupuesto de escaneo. Escanea las claves de texto y los valores
+ * String. Omite números, booleanos y null. Si agota el presupuesto o encuentra un tipo de valor
+ * no admitido, indica que el recorrido está incompleto.
+ * Usa {key#N} para una clave, {value#N} para su valor y [N] para una posición de lista. Los
+ * segmentos son índices desde cero en el orden de recorrido. Una ruta anidada como
+ * "{value#0}{value#1}[2]" mantiene la ubicación sin copiar nombres controlados por los datos
+ * a los motivos de decisión ni a la auditoría.
  */
 record FlattenedValue(String path, String text) {}
 final class ValueFlattener { ... }
@@ -253,7 +257,7 @@ Paquete `credentialleak.adapter.in.chain`.
   3. `highestSeverity() == CONFIRMED` ⇒ acción configurada `onConfirmedInput` (default `DENY`).
   4. Solo `SUSPECTED` ⇒ acción configurada `onSuspectedInput` (default `ESCALATE`).
   5. El `reason` enumera `patternId@location` (p. ej.
-     `"credential detected in tool arguments (openai-api-key@arguments.token)"`), **nunca el
+     `"credential detected in tool arguments (openai-api-key@arguments.{value#0})"`), **nunca el
      valor**.
 
 ### 5.2 Adapter-in de salida: `CredentialLeakResultGuardrail implements ResultGuardrail`

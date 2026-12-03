@@ -17,6 +17,7 @@ package io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -46,7 +47,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /** Covers the outbound half of the handler: what happens to the result after the tool ran. */
 class GuardedToolCallHandlerOutboundTest {
@@ -301,6 +306,88 @@ class GuardedToolCallHandlerOutboundTest {
     assertEquals(
         Map.of("present", "value", "$mcp", Map.of("nullValueKeys", List.of("absent"))),
         seen.get().structuredContent());
+  }
+
+  @Test
+  void shouldExposeResourceLinkAndAudioDescriptorsForInspection() {
+    var annotations = new McpSchema.Annotations(List.of(), null, "2026-07-26T10:00:00Z");
+    var link =
+        new McpSchema.ResourceLink(
+            "guide",
+            "Guide",
+            "file:///guide.txt",
+            "Documentation",
+            "text/plain",
+            null,
+            annotations,
+            Map.of("source", "example"));
+    var audio = new McpSchema.AudioContent(null, "AA==", "audio/wav");
+    McpSchema.Content extension = () -> Map.of("trace", "extension");
+
+    ToolResultContext context = inspectContents(List.of(link, audio, extension));
+
+    assertEquals(List.of(), context.textContents());
+    assertEquals(
+        Map.of(
+            "$mcp",
+            Map.of(
+                "contentFields",
+                List.of(
+                    Map.of(
+                        "meta", Map.of("source", "example"),
+                        "lastModified", "2026-07-26T10:00:00Z",
+                        "uri", "file:///guide.txt",
+                        "name", "guide",
+                        "title", "Guide",
+                        "description", "Documentation",
+                        "mimeType", "text/plain"),
+                    Map.of("mimeType", "audio/wav"),
+                    Map.of("meta", Map.of("trace", "extension"))))),
+        context.structuredContent());
+  }
+
+  @ParameterizedTest
+  @MethodSource("blobInspectionCases")
+  void shouldDistinguishIncompleteTextInspectionFromOrdinaryResources(
+      String mimeType, String blob, List<String> expectedText, boolean incomplete) {
+    var resource =
+        new McpSchema.EmbeddedResource(
+            null, new McpSchema.BlobResourceContents("file:///example", mimeType, blob));
+
+    ToolResultContext context = inspectContents(List.of(resource));
+
+    assertEquals(expectedText, context.textContents());
+    var supplemental = assertInstanceOf(Map.class, context.structuredContent().get("$mcp"));
+    var contentFields = assertInstanceOf(List.class, supplemental.get("contentFields"));
+    var fields = assertInstanceOf(Map.class, contentFields.getFirst());
+    assertEquals(incomplete, fields.containsKey("uninspectedTextResource"));
+  }
+
+  private static Stream<Arguments> blobInspectionCases() {
+    return Stream.of(
+        Arguments.of("Text/Plain; charset=utf-8", "AA==", List.of(), true),
+        Arguments.of("application/json", "AA==", List.of(), true),
+        Arguments.of("application/xml", "AA==", List.of(), true),
+        Arguments.of("application/problem+json", "AA==", List.of(), true),
+        Arguments.of("application/atom+xml", "AA==", List.of(), true),
+        Arguments.of("image/png", "AA==", List.of(), false),
+        Arguments.of(null, "AA==", List.of(), false),
+        Arguments.of("text/plain", " ", List.of(), false),
+        Arguments.of("text/plain", "SGVsbG8=", List.of("Hello"), false));
+  }
+
+  private ToolResultContext inspectContents(List<McpSchema.Content> contents) {
+    var observed = new AtomicReference<ToolResultContext>();
+    var original = new McpSchema.CallToolResult(contents, false, null, null);
+    var tool =
+        handler(
+            (exchange, request) -> original,
+            context -> {
+              observed.set(context);
+              return new ResultVerdict(new PassThrough(), List.of());
+            });
+    assertSame(original, tool.apply(exchange, REQUEST));
+    return observed.get();
   }
 
   @Test

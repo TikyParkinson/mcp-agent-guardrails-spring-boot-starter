@@ -93,6 +93,14 @@ class ArgumentScannerTest {
   }
 
   @Test
+  void shouldReportIncompleteInspectionForUnsupportedValueTypes() {
+    ScanResult result = ArgumentScanner.scan(Map.of("value", new Object()), RULES);
+
+    assertTrue(result.clean());
+    assertFalse(result.complete());
+  }
+
+  @Test
   void shouldRecordMultipleFindingsWhenSeveralRulesMatchSameValue() {
     // given / when
     ScanResult result = ArgumentScanner.scan(Map.of("q", "sketchy evil payload"), RULES);

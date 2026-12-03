@@ -48,7 +48,7 @@ record InjectionRule(String id, Pattern pattern, InjectionSeverity severity) {
  * Derivados: highestSeverity() -> Optional<InjectionSeverity> (MALICIOUS > SUSPICIOUS);
  * clean() == findings.isEmpty().
  */
-record ScanResult(List<Finding> findings) {
+record ScanResult(List<Finding> findings, boolean complete) {
   record Finding(String ruleId, InjectionSeverity severity, String argumentPath) {}
 }
 
@@ -56,10 +56,13 @@ record ScanResult(List<Finding> findings) {
  * Escáner puro: aplica todas las reglas a todos los valores string (aplanados) de los
  * argumentos. Clase final ArgumentScanner con método:
  *   ScanResult scan(Map<String, Object> arguments, List<InjectionRule> rules)
- * Aplanado: valores String directos; dentro de Map/List anidados se recorre recursivamente
- * (profundidad máx. 8 para evitar bombas de anidamiento — más profundo se ignora);
- * otros tipos (números, booleanos, null) se ignoran. argumentPath estilo "query" /
- * "filters.name" / "items[2]".
+ * Recorre Map y List dentro del presupuesto de escaneo. Escanea claves y valores String.
+ * Omite números, booleanos y null. Si agota el presupuesto o encuentra un tipo de valor
+ * no admitido, indica que el recorrido está incompleto.
+ * argumentPath usa {key#N} para una clave, {value#N} para su valor y [N] para una posición de
+ * lista. Los segmentos son índices desde cero en el orden de recorrido. Por ejemplo,
+ * "{value#0}{key#1}" identifica una clave anidada sin copiar nombres de campos a los motivos
+ * de decisión ni a la auditoría.
  */
 ```
 
@@ -116,7 +119,7 @@ Paquete `injectionguard.adapter.in.chain`. Implementa `Guardrail` de core.
      el TOOL_INVOKED ya lo registró audit) y devuelve `Allow`.
   3. Si hay findings: registra en el bus (`emittedBy="injection-guard"`,
      tipo `DECISION_DENY`/`DECISION_ESCALATE` según severidad máxima,
-     `detail` = ruleIds con paths, ej. `"deny-ignore-instructions@query"` — sin volcar el
+     `detail` = ruleIds con paths, ej. `"deny-ignore-instructions@{value#0}"` — sin volcar el
      contenido del argumento, coherente con la regla PII de audit).
   4. `MALICIOUS` ⇒ `Deny("malicious content detected in tool arguments (<ruleId@path>, ...)")`;
      solo `SUSPICIOUS` ⇒ `Escalate("suspicious content detected in tool arguments (...)")`.

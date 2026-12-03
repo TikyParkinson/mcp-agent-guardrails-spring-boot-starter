@@ -85,6 +85,14 @@ class ValueFlattenerTest {
   }
 
   @Test
+  void shouldReportIncompleteInspectionForUnsupportedValueTypes() {
+    FlattenedArguments result = ValueFlattener.flatten(Map.of("value", new Object()));
+
+    assertFalse(result.complete());
+    assertEquals(List.of("{key#0}"), result.values().stream().map(FlattenedValue::path).toList());
+  }
+
+  @Test
   void shouldReachValuesPastTheOldDepthLimitWhenNested() {
     // given a value buried twelve levels down, which used to be past the limit
     Map<String, Object> deep = Map.of("leaf", "secret");

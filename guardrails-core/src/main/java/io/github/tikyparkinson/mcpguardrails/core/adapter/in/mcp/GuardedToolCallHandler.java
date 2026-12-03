@@ -75,6 +75,8 @@ public final class GuardedToolCallHandler
   /** Ceiling on Base64 blob size decoded for printable-text inspection. */
   private static final int MAX_BLOB_DECODE_LENGTH = 64 * 1024;
 
+  private static final String MIME_TYPE = "mimeType";
+
   private static final Object UNINSPECTED_TEXT_RESOURCE = new Object();
 
   private static final EvaluateToolResultUseCase NO_OUTBOUND_GUARDRAILS =
@@ -350,10 +352,10 @@ public final class GuardedToolCallHandler
         addPresent(fields, "name", link.name());
         addPresent(fields, "title", link.title());
         addPresent(fields, "description", link.description());
-        addPresent(fields, "mimeType", link.mimeType());
+        addPresent(fields, MIME_TYPE, link.mimeType());
       }
-      case McpSchema.ImageContent image -> addPresent(fields, "mimeType", image.mimeType());
-      case McpSchema.AudioContent audio -> addPresent(fields, "mimeType", audio.mimeType());
+      case McpSchema.ImageContent image -> addPresent(fields, MIME_TYPE, image.mimeType());
+      case McpSchema.AudioContent audio -> addPresent(fields, MIME_TYPE, audio.mimeType());
       default -> {
         // Text body is already included in the redactable projection.
       }
@@ -364,7 +366,7 @@ public final class GuardedToolCallHandler
   private static void inspectResourceFields(
       Map<String, Object> fields, McpSchema.ResourceContents resource) {
     addPresent(fields, "uri", resource.uri());
-    addPresent(fields, "mimeType", resource.mimeType());
+    addPresent(fields, MIME_TYPE, resource.mimeType());
     addMetadata(fields, "resourceMeta", resource.meta());
     if (resource instanceof McpSchema.BlobResourceContents blob
         && isTextMediaType(blob.mimeType())

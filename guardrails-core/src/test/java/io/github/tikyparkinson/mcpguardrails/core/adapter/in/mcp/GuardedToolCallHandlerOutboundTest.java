@@ -381,7 +381,7 @@ class GuardedToolCallHandlerOutboundTest {
     var original = new McpSchema.CallToolResult(contents, false, null, null);
     var tool =
         handler(
-            (exchange, request) -> original,
+            (serverExchange, request) -> original,
             context -> {
               observed.set(context);
               return new ResultVerdict(new PassThrough(), List.of());

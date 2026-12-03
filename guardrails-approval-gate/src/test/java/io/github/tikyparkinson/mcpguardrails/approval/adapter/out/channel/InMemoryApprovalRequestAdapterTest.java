@@ -72,9 +72,9 @@ class InMemoryApprovalRequestAdapterTest {
     var request = requestFrom(AGENT);
     assertTrue(adapter.submit(request));
 
-    assertThrows(
-        ArithmeticException.class,
-        () -> adapter.awaitDecisionAsync(request.id(), Duration.ofSeconds(Long.MAX_VALUE)));
+    var approvalId = request.id();
+    var timeout = Duration.ofSeconds(Long.MAX_VALUE);
+    assertThrows(ArithmeticException.class, () -> adapter.awaitDecisionAsync(approvalId, timeout));
 
     assertTrue(adapter.pending().isEmpty());
     assertTrue(adapter.submit(requestFrom(AGENT)));

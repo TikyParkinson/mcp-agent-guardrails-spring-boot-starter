@@ -103,7 +103,7 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
 
   private PendingDecision<ApprovalDecision> auditDecision(
       PendingDecision<ApprovalDecision> pending, String agentId, String toolName) {
-    UnaryOperator<ApprovalDecision> record =
+    UnaryOperator<ApprovalDecision> recordDecision =
         decision -> {
           publish(agentId, toolName, decision);
           return decision;
@@ -113,9 +113,9 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
     // thread. Keep a custom blocking audit bus off that thread and keep audit failures best-effort.
     var audited =
         result.isDone()
-            ? result.thenApply(record)
+            ? result.thenApply(recordDecision)
             : result
-                .thenApplyAsync(record, completionExecutor)
+                .thenApplyAsync(recordDecision, completionExecutor)
                 .exceptionallyCompose(error -> result);
     return new PendingDecision<>(audited, pending.onCancel());
   }

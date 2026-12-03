@@ -297,3 +297,18 @@ Cualquier dependencia adicional que aparezca en el `pom.xml` es rechazo automát
 6. **La traza de salida es un `ResultVerdict` propio, no se mezcla en `ChainVerdict`.** Son dos
    momentos distintos del ciclo de vida con veredictos de tipos distintos; unificarlos obligaría a
    cambiar `ChainVerdict`, que es exactamente lo que §5.1 prohíbe.
+
+
+## Límites y estabilidad de la proyección MCP
+
+El adaptador omite la proyección si el puerto de evaluación declara `isNoOp()`. En caso contrario,
+la proyección comparte un presupuesto de 10.000 nodos, 64 niveles y 1.048.576 unidades UTF-16 entre
+contenidos, descriptores, los textos Base64 que se consideran para decodificar y la inspección
+estructurada. Las muestras que superen el presupuesto o contengan una clave de mapa que no sea un
+nombre JSON producen un error MCP. La redacción reutiliza las posiciones obtenidas durante la
+inspección, sin decodificar otra vez los recursos.
+
+Las colecciones JSON anidadas de la vista son copias inmutables que mantienen los valores nulos.
+Los objetos opacos se representan como valores no inspeccionados y los filtros integrados bloquean
+si no pueden completar el escaneo. La vista no cambia el objeto MCP original ni las colecciones
+enviadas al cliente.

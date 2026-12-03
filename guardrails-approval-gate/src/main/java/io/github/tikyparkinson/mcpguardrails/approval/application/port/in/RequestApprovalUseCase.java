@@ -16,8 +16,10 @@
 package io.github.tikyparkinson.mcpguardrails.approval.application.port.in;
 
 import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalDecision;
+import io.github.tikyparkinson.mcpguardrails.core.domain.PendingDecision;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 
 /** Inbound port used by the escalation adapter when the chain has resolved {@code Escalate}. */
 public interface RequestApprovalUseCase {
@@ -32,4 +34,14 @@ public interface RequestApprovalUseCase {
       Map<String, Object> arguments,
       String reason,
       Instant requestedAt);
+
+  /** Starts an asynchronous wait if the configured channel supports it. */
+  default Optional<PendingDecision<ApprovalDecision>> requestApprovalAsync(
+      String agentId,
+      String toolName,
+      Map<String, Object> arguments,
+      String reason,
+      Instant requestedAt) {
+    return Optional.empty();
+  }
 }

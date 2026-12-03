@@ -388,3 +388,18 @@ store real ⇒ sin Testcontainers.
 
    La regla dura de §5.2 sigue vigente y por el mismo motivo: `get(timeout)` tampoco puede
    ejecutarse con un lock del adaptador retenido.
+
+
+## Contrato de espera asíncrona
+
+El canal de memoria usa `AsyncApprovalRequestPort` para esperar una solicitud ya admitida sin
+mantener un hilo. La solicitud pasa las cuotas global y por agente, aparece en la lista de
+pendientes y arma el mismo plazo que la ruta síncrona. Aprobar, rechazar, vencer el plazo,
+cancelar la espera o fallar al programar el plazo libera su plaza una sola vez. Las decisiones
+inmediatas de saturación no pasan por un planificador de trabajo bloqueante.
+
+El adaptador del Starter transmite esta capacidad a través de la auditoría. Publica rechazos ya
+disponibles igual que la auditoría síncrona y usa el planificador acotado de Reactor para las
+decisiones de esperas pendientes, incluida la expiración. Si falla la auditoría o no puede
+programarse, la decisión original sigue vigente. Los puertos personalizados que solo exponen la
+espera bloqueante conservan esa ruta.

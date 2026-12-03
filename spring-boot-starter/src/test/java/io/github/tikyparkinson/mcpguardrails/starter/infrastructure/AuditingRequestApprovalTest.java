@@ -16,24 +16,38 @@
 package io.github.tikyparkinson.mcpguardrails.starter.infrastructure;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.tikyparkinson.mcpguardrails.approval.adapter.in.escalation.ApprovalGate;
+import io.github.tikyparkinson.mcpguardrails.approval.adapter.out.channel.InMemoryApprovalRequestAdapter;
 import io.github.tikyparkinson.mcpguardrails.approval.application.port.in.RequestApprovalUseCase;
+import io.github.tikyparkinson.mcpguardrails.approval.application.usecase.RequestApprovalService;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalDecision;
+import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalPolicy;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.Approved;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.Rejected;
 import io.github.tikyparkinson.mcpguardrails.audit.application.port.in.RecordAuditEventUseCase;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEvent;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEventType;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.NewAuditEvent;
+import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ApprovedExecution;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
+import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
+import io.github.tikyparkinson.mcpguardrails.core.domain.RejectedExecution;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -170,6 +184,63 @@ class AuditingRequestApprovalTest {
     // when / then
     assertThrows(NullPointerException.class, () -> new AuditingRequestApproval(null, bus));
     assertThrows(NullPointerException.class, () -> new AuditingRequestApproval(delegate, null));
+  }
+
+  @Test
+  void shouldAdmitImmediatelyAndKeepAuditingWhenApprovalUsesTheAsyncChannel() throws Exception {
+    var channel = new InMemoryApprovalRequestAdapter(2, 1);
+    var service =
+        new RequestApprovalService(channel, new ApprovalPolicy(Duration.ofSeconds(5), 2, 1, false));
+    var gate = new ApprovalGate(new AuditingRequestApproval(service, bus));
+    var invocation =
+        new ToolInvocationContext(
+            new AgentId("reviewer"), new ToolName("publish"), WHEN, Map.of(), Map.of());
+    var verdict = new ChainVerdict(new Escalate("review"), List.of());
+
+    var pending = gate.resolveAsync(invocation, verdict).orElseThrow();
+    var request = service.pendingApprovals().getFirst();
+    var saturated = gate.resolveAsync(invocation, verdict).orElseThrow();
+    assertTrue(
+        assertInstanceOf(
+                RejectedExecution.class,
+                saturated.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
+            .reason()
+            .contains("pending"));
+    saturated.onCancel().run();
+
+    var approved = new Approved("approver");
+    assertTrue(service.resolve(request.id(), approved));
+    assertEquals(
+        new ApprovedExecution("approver"),
+        pending.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+    assertTrue(
+        bus.events.stream().anyMatch(event -> event.detail().equals("approved by approver")));
+
+    var cancelled = gate.resolveAsync(invocation, verdict).orElseThrow();
+    cancelled.onCancel().run();
+    assertInstanceOf(
+        RejectedExecution.class, cancelled.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+    assertTrue(service.pendingApprovals().isEmpty());
+  }
+
+  @Test
+  void shouldReturnTheAsyncDecisionWhenAuditSchedulingFails() throws Exception {
+    var channel = new InMemoryApprovalRequestAdapter(1, 1);
+    var service =
+        new RequestApprovalService(channel, new ApprovalPolicy(Duration.ofSeconds(5), 1, 1, false));
+    var decorator =
+        new AuditingRequestApproval(
+            service,
+            bus,
+            task -> {
+              throw new RejectedExecutionException("test executor closed");
+            });
+    var pending =
+        decorator.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
+    var decision = new Approved("approver");
+    assertTrue(service.resolve(service.pendingApprovals().getFirst().id(), decision));
+    assertSame(decision, pending.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+    assertTrue(bus.events.isEmpty());
   }
 
   private void resolveWith(ApprovalDecision decision) {

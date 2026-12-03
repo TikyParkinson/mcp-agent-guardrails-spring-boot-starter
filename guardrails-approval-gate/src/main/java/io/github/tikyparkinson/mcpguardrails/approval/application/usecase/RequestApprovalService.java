@@ -18,15 +18,19 @@ package io.github.tikyparkinson.mcpguardrails.approval.application.usecase;
 import io.github.tikyparkinson.mcpguardrails.approval.application.port.in.RequestApprovalUseCase;
 import io.github.tikyparkinson.mcpguardrails.approval.application.port.in.ResolveApprovalUseCase;
 import io.github.tikyparkinson.mcpguardrails.approval.application.port.out.ApprovalRequestPort;
+import io.github.tikyparkinson.mcpguardrails.approval.application.port.out.AsyncApprovalRequestPort;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalDecision;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalId;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalPolicy;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalRequest;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.Rejected;
+import io.github.tikyparkinson.mcpguardrails.core.domain.PendingDecision;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Holds an escalated invocation until somebody decides, or until the deadline decides for them.
@@ -53,21 +57,51 @@ public final class RequestApprovalService
       Map<String, Object> arguments,
       String reason,
       Instant requestedAt) {
-    Objects.requireNonNull(arguments, "arguments");
-    ApprovalRequest request =
-        new ApprovalRequest(
-            ApprovalId.newId(),
-            agentId,
-            toolName,
-            policy.includeArguments() ? arguments : Map.of(),
-            reason,
-            requestedAt);
+    ApprovalRequest request = approvalRequest(agentId, toolName, arguments, reason, requestedAt);
     if (!approvalPort.submit(request)) {
       return Rejected.byQuota(policy.maxPending());
     }
     return approvalPort
         .awaitDecision(request.id(), policy.timeout())
         .orElseGet(() -> Rejected.byTimeout(policy.timeout()));
+  }
+
+  @Override
+  public Optional<PendingDecision<ApprovalDecision>> requestApprovalAsync(
+      String agentId,
+      String toolName,
+      Map<String, Object> arguments,
+      String reason,
+      Instant requestedAt) {
+    if (!(approvalPort instanceof AsyncApprovalRequestPort channel)) {
+      return Optional.empty();
+    }
+    ApprovalRequest request = approvalRequest(agentId, toolName, arguments, reason, requestedAt);
+    if (!channel.submit(request)) {
+      return Optional.of(
+          new PendingDecision<>(
+              CompletableFuture.completedFuture(Rejected.byQuota(policy.maxPending())), () -> {}));
+    }
+    return Optional.of(
+        channel
+            .awaitDecisionAsync(request.id(), policy.timeout())
+            .map(decision -> decision.orElseGet(() -> Rejected.byTimeout(policy.timeout()))));
+  }
+
+  private ApprovalRequest approvalRequest(
+      String agentId,
+      String toolName,
+      Map<String, Object> arguments,
+      String reason,
+      Instant requestedAt) {
+    Objects.requireNonNull(arguments, "arguments");
+    return new ApprovalRequest(
+        ApprovalId.newId(),
+        agentId,
+        toolName,
+        policy.includeArguments() ? arguments : Map.of(),
+        reason,
+        requestedAt);
   }
 
   @Override

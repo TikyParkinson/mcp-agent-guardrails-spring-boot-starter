@@ -18,7 +18,7 @@ No auto-configuration here yet — the `spring-boot-starter` integration ships s
   this job, since the decision combiner keeps the first escalation it finds and nothing running
   later can lower it back to allow.
 - The invocation is published as an approval request — agent, tool, arguments and the reason the
-  guardrails gave — and the calling thread waits.
+  guardrails gave. Synchronous clients wait on the calling thread.
 - A person approves or rejects it through whatever channel the operator exposes (below). The first
   decision wins; later ones are refused rather than overwriting it.
 - Approved, the tool runs — and its result still goes through the outbound chain. Approving that
@@ -46,7 +46,7 @@ mcp:
       max-pending-per-agent: 5
 ```
 
-**Two quotas, because they defend against different things.** Every wait holds a server thread, so
+**Two quotas, because they defend against different things.** Synchronous waits hold server threads, so
 the global one keeps the pool from draining. The per-agent one stops a single looping agent — the
 very thing `anomaly-detector` escalates — from filling the global quota and leaving every other
 agent unable to get anything approved, which would be a denial of service against the approval
@@ -123,10 +123,12 @@ influence.
 
 ## What this guardrail cannot do
 
-The default approval channel holds a thread while it waits. Synchronous MCP calls hold their
-calling thread. For asynchronous MCP calls, the adapter schedules the approval wait on Reactor's
-bounded blocking-work scheduler so the transport thread can keep serving requests. The same
-approval deadlines and quotas apply to both modes.
+Synchronous MCP calls hold their calling thread. Asynchronous MCP calls using the default channel
+are admitted and start the approval deadline when the call subscribes. They await the decision
+without occupying a worker. Cancellation releases the admission. A custom channel implementing
+`AsyncApprovalRequestPort` can offer the same lifecycle. Legacy blocking implementations use
+Reactor's bounded scheduler and retain their existing contract, including their own timeout and
+admission behavior.
 
 It does not decide who may approve, and it does not verify that the approver is who they claim.
 Both belong to the channel you expose.

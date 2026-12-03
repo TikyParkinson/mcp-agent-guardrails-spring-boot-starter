@@ -22,11 +22,16 @@ import io.github.tikyparkinson.mcpguardrails.approval.domain.Rejected;
 import io.github.tikyparkinson.mcpguardrails.audit.application.port.in.RecordAuditEventUseCase;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEventType;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.NewAuditEvent;
+import io.github.tikyparkinson.mcpguardrails.core.domain.PendingDecision;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.Executor;
+import java.util.function.UnaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Records how an escalation ended: approved, rejected, or expired because nobody answered.
@@ -55,11 +60,20 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
 
   private final RequestApprovalUseCase delegate;
   private final RecordAuditEventUseCase auditBus;
+  private final Executor completionExecutor;
 
   public AuditingRequestApproval(
       RequestApprovalUseCase delegate, RecordAuditEventUseCase auditBus) {
+    this(delegate, auditBus, Schedulers.boundedElastic()::schedule);
+  }
+
+  AuditingRequestApproval(
+      RequestApprovalUseCase delegate,
+      RecordAuditEventUseCase auditBus,
+      Executor completionExecutor) {
     this.delegate = Objects.requireNonNull(delegate, "delegate");
     this.auditBus = Objects.requireNonNull(auditBus, "auditBus");
+    this.completionExecutor = Objects.requireNonNull(completionExecutor, "completionExecutor");
   }
 
   @Override
@@ -73,6 +87,37 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
         delegate.requestApproval(agentId, toolName, arguments, reason, requestedAt);
     publish(agentId, toolName, decision);
     return decision;
+  }
+
+  @Override
+  public Optional<PendingDecision<ApprovalDecision>> requestApprovalAsync(
+      String agentId,
+      String toolName,
+      Map<String, Object> arguments,
+      String reason,
+      Instant requestedAt) {
+    return delegate
+        .requestApprovalAsync(agentId, toolName, arguments, reason, requestedAt)
+        .map(pending -> auditDecision(pending, agentId, toolName));
+  }
+
+  private PendingDecision<ApprovalDecision> auditDecision(
+      PendingDecision<ApprovalDecision> pending, String agentId, String toolName) {
+    UnaryOperator<ApprovalDecision> record =
+        decision -> {
+          publish(agentId, toolName, decision);
+          return decision;
+        };
+    var result = pending.result().toCompletableFuture();
+    // An immediate refusal has no wait to isolate. Pending results may complete on the timeout
+    // thread. Keep a custom blocking audit bus off that thread and keep audit failures best-effort.
+    var audited =
+        result.isDone()
+            ? result.thenApply(record)
+            : result
+                .thenApplyAsync(record, completionExecutor)
+                .exceptionallyCompose(error -> result);
+    return new PendingDecision<>(audited, pending.onCancel());
   }
 
   private void publish(String agentId, String toolName, ApprovalDecision decision) {

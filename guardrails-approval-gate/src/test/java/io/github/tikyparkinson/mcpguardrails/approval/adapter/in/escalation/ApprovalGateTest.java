@@ -26,6 +26,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.tikyparkinson.mcpguardrails.approval.application.port.in.RequestApprovalUseCase;
+import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalDecision;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.Approved;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.Rejected;
 import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
@@ -35,6 +36,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Deny;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
 import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailEvaluation;
+import io.github.tikyparkinson.mcpguardrails.core.domain.PendingDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.RejectedExecution;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
@@ -42,6 +44,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -72,6 +78,30 @@ class ApprovalGateTest {
 
     // then the approver travels with the outcome, so the execution is attributable
     assertEquals("alice", outcome.approvedBy());
+  }
+
+  @Test
+  void shouldMapAsyncDecisionWhileKeepingAdmissionCancellation() throws Exception {
+    var decision = new CompletableFuture<ApprovalDecision>();
+    var released = new AtomicBoolean();
+    when(useCase.requestApprovalAsync(any(), any(), any(), any(), any()))
+        .thenReturn(Optional.of(new PendingDecision<>(decision, () -> released.set(true))));
+
+    var escalation = gate.resolveAsync(context(), escalated()).orElseThrow();
+    decision.complete(new Approved("reviewer"));
+
+    assertEquals(
+        new ApprovedExecution("reviewer"),
+        escalation.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+    escalation.onCancel().run();
+    assertTrue(released.get());
+  }
+
+  @Test
+  void shouldRetainSynchronousResolutionWhenTheUseCaseIsLegacy() {
+    var legacy =
+        new ApprovalGate((agentId, toolName, arguments, reason, time) -> new Approved("reviewer"));
+    assertTrue(legacy.resolveAsync(context(), escalated()).isEmpty());
   }
 
   @Test

@@ -18,6 +18,7 @@ package io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolInvocationUseCase;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolResultUseCase;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.out.EscalationResolver;
+import io.github.tikyparkinson.mcpguardrails.core.application.usecase.ResultGuardrailChain;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ApprovedExecution;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Block;
@@ -28,7 +29,6 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.EscalationOutcome;
 import io.github.tikyparkinson.mcpguardrails.core.domain.PassThrough;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Redact;
 import io.github.tikyparkinson.mcpguardrails.core.domain.RejectedExecution;
-import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
@@ -80,7 +80,7 @@ public final class GuardedToolCallHandler
   private static final Object UNINSPECTED_TEXT_RESOURCE = new Object();
 
   private static final EvaluateToolResultUseCase NO_OUTBOUND_GUARDRAILS =
-      context -> new ResultVerdict(new PassThrough(), List.of());
+      new ResultGuardrailChain(List.of());
 
   private final BiFunction<
           McpSyncServerExchange, McpSchema.CallToolRequest, McpSchema.CallToolResult>
@@ -185,10 +185,19 @@ public final class GuardedToolCallHandler
       McpSchema.CallToolResult result,
       ToolInvocationContext invocation,
       EvaluateToolResultUseCase resultUseCase) {
-    ToolResultContext resultContext = toResultContext(result, invocation);
-    return switch (resultUseCase.evaluate(resultContext).finalDecision()) {
+    if (resultUseCase.isNoOp()) {
+      return result;
+    }
+    ResultProjection projection;
+    try {
+      projection = toResultProjection(result, invocation);
+    } catch (ResultInspectionBudget.ProjectionLimitExceeded _) {
+      return errorResult("Tool result exceeds outbound inspection limits");
+    }
+    return switch (resultUseCase.evaluate(projection.context()).finalDecision()) {
       case PassThrough _ -> result;
-      case Redact(List<String> sanitized, _) -> redacted(result, sanitized);
+      case Redact(List<String> sanitized, _) ->
+          redacted(result, projection.redactablePositions(), sanitized);
       case Block(String reason) -> errorResult("Tool result blocked by guardrails: " + reason);
     };
   }
@@ -233,47 +242,56 @@ public final class GuardedToolCallHandler
     }
   }
 
-  private static ToolResultContext toResultContext(
+  private static ResultProjection toResultProjection(
       McpSchema.CallToolResult result, ToolInvocationContext invocation) {
-    return new ToolResultContext(
-        invocation.agentId(),
-        invocation.toolName(),
-        invocation.occurredAt(),
-        textContents(result),
-        structuredContent(result),
-        Boolean.TRUE.equals(result.isError()));
+    var budget = new ResultInspectionBudget();
+    List<String> texts = new ArrayList<>();
+    List<Integer> positions = new ArrayList<>();
+    List<Map<String, Object>> extraFields = new ArrayList<>();
+    int position = 0;
+    for (McpSchema.Content content : result.content()) {
+      budget.visit(0);
+      Optional<String> text = redactableText(content, budget);
+      if (text.isPresent()) {
+        texts.add(budget.text(text.get()));
+        positions.add(position);
+      }
+      Map<String, Object> fields = nonRedactableFields(content, text.isEmpty(), budget);
+      if (!fields.isEmpty()) {
+        extraFields.add(fields);
+      }
+      position++;
+    }
+    var context =
+        new ToolResultContext(
+            invocation.agentId(),
+            invocation.toolName(),
+            invocation.occurredAt(),
+            texts,
+            structuredContent(result, extraFields, budget),
+            Boolean.TRUE.equals(result.isError()));
+    return new ResultProjection(context, positions);
   }
 
-  /**
-   * Every redactable text of the result, in order: the text of each {@code TextContent}, each
-   * {@code EmbeddedResource} carrying {@code TextResourceContents}, and any {@code
-   * BlobResourceContents} whose Base64 payload decodes to bounded printable UTF-8 text.
-   */
-  private static List<String> textContents(McpSchema.CallToolResult result) {
-    return result.content().stream()
-        .map(GuardedToolCallHandler::redactableText)
-        .flatMap(Optional::stream)
-        .toList();
-  }
-
-  private static Optional<String> redactableText(McpSchema.Content content) {
+  private static Optional<String> redactableText(
+      McpSchema.Content content, ResultInspectionBudget budget) {
     return switch (content) {
       case McpSchema.TextContent text -> Optional.ofNullable(text.text());
       case McpSchema.EmbeddedResource embedded ->
           switch (embedded.resource()) {
             case McpSchema.TextResourceContents textual -> Optional.ofNullable(textual.text());
-            case McpSchema.BlobResourceContents blob -> decodePrintableBlob(blob.blob());
+            case McpSchema.BlobResourceContents blob -> decodePrintableBlob(blob.blob(), budget);
             default -> Optional.empty();
           };
       default -> Optional.empty();
     };
   }
 
-  private static Optional<String> decodePrintableBlob(String blob) {
+  private static Optional<String> decodePrintableBlob(String blob, ResultInspectionBudget budget) {
     if (blob.length() > MAX_BLOB_DECODE_LENGTH) {
       return Optional.empty();
     }
-    String candidate = blob.strip();
+    String candidate = budget.text(blob).strip();
     if (candidate.isEmpty()) {
       return Optional.empty();
     }
@@ -303,14 +321,18 @@ public final class GuardedToolCallHandler
   }
 
   /** Non-redactable textual fields are included in structured inspection. */
-  private static Map<String, Object> structuredContent(McpSchema.CallToolResult result) {
+  private static Map<String, Object> structuredContent(
+      McpSchema.CallToolResult result,
+      List<Map<String, Object>> contentFields,
+      ResultInspectionBudget budget) {
     Map<String, Object> scannable = new LinkedHashMap<>();
     Map<String, Object> extra = new LinkedHashMap<>();
     if (result.structuredContent() instanceof Map<?, ?> structured) {
       List<String> nullValueKeys = new ArrayList<>();
       structured.forEach(
           (key, value) -> {
-            String name = String.valueOf(key);
+            budget.visit(0);
+            String name = budget.fieldName(key);
             if (value == null) {
               nullValueKeys.add(name);
             } else {
@@ -324,21 +346,17 @@ public final class GuardedToolCallHandler
       addPresent(extra, "structuredValue", result.structuredContent());
     }
     addMetadata(extra, "resultMeta", result.meta());
-    List<Map<String, Object>> contentFields =
-        result.content().stream()
-            .map(GuardedToolCallHandler::nonRedactableFields)
-            .filter(fields -> !fields.isEmpty())
-            .toList();
     if (!contentFields.isEmpty()) {
       extra.put("contentFields", contentFields);
     }
     if (!extra.isEmpty()) {
       scannable.put(availableInspectionKey(scannable), extra);
     }
-    return scannable;
+    return budget.snapshotMap(scannable, 0);
   }
 
-  private static Map<String, Object> nonRedactableFields(McpSchema.Content content) {
+  private static Map<String, Object> nonRedactableFields(
+      McpSchema.Content content, boolean withoutText, ResultInspectionBudget budget) {
     Map<String, Object> fields = new LinkedHashMap<>();
     addMetadata(fields, "meta", content.meta());
     if (content instanceof McpSchema.Annotated annotated && annotated.annotations() != null) {
@@ -346,7 +364,7 @@ public final class GuardedToolCallHandler
     }
     switch (content) {
       case McpSchema.EmbeddedResource embedded ->
-          inspectResourceFields(fields, embedded.resource());
+          inspectResourceFields(fields, embedded.resource(), withoutText, budget);
       case McpSchema.ResourceLink link -> {
         addPresent(fields, "uri", link.uri());
         addPresent(fields, "name", link.name());
@@ -364,24 +382,31 @@ public final class GuardedToolCallHandler
   }
 
   private static void inspectResourceFields(
-      Map<String, Object> fields, McpSchema.ResourceContents resource) {
+      Map<String, Object> fields,
+      McpSchema.ResourceContents resource,
+      boolean withoutText,
+      ResultInspectionBudget budget) {
     addPresent(fields, "uri", resource.uri());
     addPresent(fields, MIME_TYPE, resource.mimeType());
     addMetadata(fields, "resourceMeta", resource.meta());
-    if (resource instanceof McpSchema.BlobResourceContents blob
-        && isTextMediaType(blob.mimeType())
-        && !blob.blob().isBlank()
-        && decodePrintableBlob(blob.blob()).isEmpty()) {
+    if (withoutText
+        && resource instanceof McpSchema.BlobResourceContents blob
+        && isTextMediaType(blob.mimeType(), budget)
+        && exceedsDecodeLimitOrIsNotBlank(blob.blob())) {
       // The payload is text, but could not be decoded within the inspection limits.
       fields.put("uninspectedTextResource", UNINSPECTED_TEXT_RESOURCE);
     }
   }
 
-  private static boolean isTextMediaType(String mimeType) {
+  private static boolean exceedsDecodeLimitOrIsNotBlank(String blob) {
+    return blob.length() > MAX_BLOB_DECODE_LENGTH || !blob.isBlank();
+  }
+
+  private static boolean isTextMediaType(String mimeType, ResultInspectionBudget budget) {
     if (mimeType == null) {
       return false;
     }
-    String type = mimeType.split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
+    String type = budget.text(mimeType).split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
     return type.startsWith("text/")
         || type.equals("application/json")
         || type.equals("application/xml")
@@ -411,20 +436,20 @@ public final class GuardedToolCallHandler
   }
 
   private static McpSchema.CallToolResult redacted(
-      McpSchema.CallToolResult result, List<String> sanitized) {
-    List<McpSchema.Content> originals = result.content();
-    List<McpSchema.Content> contents = new ArrayList<>(originals.size());
-    int index = 0;
-    for (McpSchema.Content content : originals) {
-      if (redactableText(content).isPresent()) {
-        contents.add(withText(content, sanitized.get(index++)));
-      } else {
-        contents.add(content);
-      }
+      McpSchema.CallToolResult result, List<Integer> positions, List<String> sanitized) {
+    if (positions.size() != sanitized.size()) {
+      return errorResult("Tool result redaction does not match inspected text");
+    }
+    List<McpSchema.Content> contents = new ArrayList<>(result.content());
+    for (int index = 0; index < positions.size(); index++) {
+      int position = positions.get(index);
+      contents.set(position, withText(contents.get(position), sanitized.get(index)));
     }
     return new McpSchema.CallToolResult(
         contents, result.isError(), result.structuredContent(), result.meta());
   }
+
+  private record ResultProjection(ToolResultContext context, List<Integer> redactablePositions) {}
 
   /** Rebuilds a redactable content with new text, preserving everything else it carries. */
   private static McpSchema.Content withText(McpSchema.Content content, String text) {

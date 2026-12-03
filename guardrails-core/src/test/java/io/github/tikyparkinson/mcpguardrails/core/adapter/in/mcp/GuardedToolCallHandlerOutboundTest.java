@@ -20,12 +20,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolInvocationUseCase;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolResultUseCase;
+import io.github.tikyparkinson.mcpguardrails.core.application.usecase.ResultGuardrailChain;
 import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Block;
@@ -43,6 +47,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -372,6 +377,7 @@ class GuardedToolCallHandlerOutboundTest {
         Arguments.of("application/atom+xml", "AA==", List.of(), true),
         Arguments.of("image/png", "AA==", List.of(), false),
         Arguments.of(null, "AA==", List.of(), false),
+        Arguments.of("text/plain", "a".repeat(65 * 1024), List.of(), true),
         Arguments.of("text/plain", " ", List.of(), false),
         Arguments.of("text/plain", "SGVsbG8=", List.of("Hello"), false));
   }
@@ -618,6 +624,90 @@ class GuardedToolCallHandlerOutboundTest {
 
     // when / then
     assertSame(expected, handler.apply(exchange, requestWithNull));
+  }
+
+  @Test
+  void shouldSkipProjectionWhenOutboundChainIsEmpty() {
+    var original = McpSchema.CallToolResult.builder().addTextContent("a".repeat(1_048_577)).build();
+    var handler =
+        handler((serverExchange, request) -> original, new ResultGuardrailChain(List.of()));
+    assertSame(original, handler.apply(exchange, REQUEST));
+  }
+
+  @Test
+  void shouldReturnAnErrorWhenAnInspectionBudgetIsExceeded() {
+    List<McpSchema.Content> tooMany = Collections.nCopies(10_001, new McpSchema.TextContent("a"));
+    Object deep = "leaf";
+    for (int level = 0; level < 65; level++) {
+      deep = List.of(deep);
+    }
+    List<McpSchema.CallToolResult> originals =
+        List.of(
+            McpSchema.CallToolResult.builder().addTextContent("a".repeat(1_048_577)).build(),
+            new McpSchema.CallToolResult(tooMany, false, null, null),
+            new McpSchema.CallToolResult(List.of(), false, deep, null),
+            new McpSchema.CallToolResult(List.of(), false, Map.of(1, "field"), null));
+    for (var original : originals) {
+      var inspect = mock(EvaluateToolResultUseCase.class);
+      var handler = handler((serverExchange, request) -> original, inspect);
+      var outcome = handler.apply(exchange, REQUEST);
+      assertTrue(outcome.isError());
+      assertEquals("Tool result exceeds outbound inspection limits", textAt(outcome, 0));
+      verify(inspect).isNoOp();
+      verifyNoMoreInteractions(inspect);
+    }
+  }
+
+  @Test
+  void shouldKeepNestedMetadataDetachedAndReadOnlyWhenInspecting() {
+    var originalFields = new java.util.LinkedHashMap<String, Object>();
+    originalFields.put("number", 7);
+    originalFields.put("optional", null);
+    var originalValues = new java.util.ArrayList<>(List.of(originalFields));
+    var original =
+        new McpSchema.CallToolResult(
+            List.of(),
+            false,
+            Map.of("structured", originalValues),
+            Map.of("nested", originalValues));
+    var seen = new AtomicReference<ToolResultContext>();
+    var handler =
+        handler(
+            (serverExchange, request) -> original,
+            context -> {
+              seen.set(context);
+              return new ResultVerdict(new PassThrough(), List.of());
+            });
+
+    assertSame(original, handler.apply(exchange, REQUEST));
+    var structured = seen.get().structuredContent();
+    var values = assertInstanceOf(List.class, structured.get("structured"));
+    var fields = assertInstanceOf(Map.class, values.getFirst());
+    var supplemental = assertInstanceOf(Map.class, structured.get("$mcp"));
+    var metadata = assertInstanceOf(Map.class, supplemental.get("resultMeta"));
+    assertThrows(UnsupportedOperationException.class, supplemental::clear);
+    assertThrows(UnsupportedOperationException.class, metadata::clear);
+    assertThrows(UnsupportedOperationException.class, values::clear);
+    assertThrows(UnsupportedOperationException.class, fields::clear);
+    assertTrue(fields.containsKey("optional"));
+    originalFields.put("number", 8);
+    originalValues.clear();
+    assertEquals(7, fields.get("number"));
+    assertEquals(List.of(fields), metadata.get("nested"));
+  }
+
+  @Test
+  void shouldReturnAnErrorWhenACustomRedactionHasTheWrongSize() {
+    var original = McpSchema.CallToolResult.builder().addTextContent("marker").build();
+    var handler =
+        handler(
+            (serverExchange, request) -> original,
+            deciding(new Redact(List.of("first", "second"), "test")));
+
+    var outcome = handler.apply(exchange, REQUEST);
+
+    assertTrue(outcome.isError());
+    assertEquals("Tool result redaction does not match inspected text", textAt(outcome, 0));
   }
 
   @Test

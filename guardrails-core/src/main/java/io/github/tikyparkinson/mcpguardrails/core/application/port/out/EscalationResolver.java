@@ -17,7 +17,9 @@ package io.github.tikyparkinson.mcpguardrails.core.application.port.out;
 
 import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.EscalationOutcome;
+import io.github.tikyparkinson.mcpguardrails.core.domain.PendingDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
+import java.util.Optional;
 
 /**
  * SPI deciding what actually happens when the chain resolves {@code Escalate}.
@@ -37,4 +39,10 @@ public interface EscalationResolver {
 
   /** Resolves the escalation. Never returns null. */
   EscalationOutcome resolve(ToolInvocationContext context, ChainVerdict verdict);
+
+  /** Admits and starts a nonblocking wait, or leaves the legacy synchronous path available. */
+  default Optional<PendingDecision<EscalationOutcome>> resolveAsync(
+      ToolInvocationContext context, ChainVerdict verdict) {
+    return Optional.empty();
+  }
 }

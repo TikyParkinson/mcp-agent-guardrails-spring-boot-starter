@@ -23,6 +23,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ApprovedExecution;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Deny;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
+import io.github.tikyparkinson.mcpguardrails.core.domain.EscalationOutcome;
 import io.github.tikyparkinson.mcpguardrails.core.domain.RejectedExecution;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
@@ -99,10 +100,14 @@ public final class GuardedAsyncToolCallHandler
           GuardedToolCallHandler.errorResult(
               "Tool call requires approval (escalated by guardrails): " + reason));
     }
-    // Approval may wait for a person. Keep that wait off the transport's subscription thread.
-    return Mono.fromCallable(
-            () -> GuardedToolCallHandler.safeResolve(escalationResolver, context, verdict))
-        .subscribeOn(Schedulers.boundedElastic())
+    return Mono.defer(() -> approvalOutcome(context, verdict))
+        .switchIfEmpty(Mono.just(new RejectedExecution("approval resolver returned no outcome")))
+        .onErrorResume(
+            RuntimeException.class,
+            failure ->
+                Mono.just(
+                    new RejectedExecution(
+                        "approval resolver failed: " + failure.getClass().getSimpleName())))
         .flatMap(
             outcome ->
                 switch (outcome) {
@@ -111,6 +116,20 @@ public final class GuardedAsyncToolCallHandler
                       Mono.just(
                           GuardedToolCallHandler.errorResult("Tool call not approved: " + why));
                 });
+  }
+
+  private Mono<EscalationOutcome> approvalOutcome(
+      ToolInvocationContext context, ChainVerdict verdict) {
+    return escalationResolver
+        .resolveAsync(context, verdict)
+        .map(pending -> Mono.fromCompletionStage(pending.result()).doOnCancel(pending.onCancel()))
+        .orElseGet(
+            () ->
+                Mono.fromCallable(
+                        () ->
+                            GuardedToolCallHandler.safeResolve(
+                                escalationResolver, context, verdict))
+                    .subscribeOn(Schedulers.boundedElastic()));
   }
 
   private Mono<McpSchema.CallToolResult> guardedDelegate(

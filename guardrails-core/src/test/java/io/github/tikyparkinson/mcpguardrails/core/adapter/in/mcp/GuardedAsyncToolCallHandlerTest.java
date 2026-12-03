@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -33,7 +34,9 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.Block;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Deny;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
+import io.github.tikyparkinson.mcpguardrails.core.domain.EscalationOutcome;
 import io.github.tikyparkinson.mcpguardrails.core.domain.PassThrough;
+import io.github.tikyparkinson.mcpguardrails.core.domain.PendingDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Redact;
 import io.github.tikyparkinson.mcpguardrails.core.domain.RejectedExecution;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
@@ -46,6 +49,9 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
@@ -208,6 +214,58 @@ class GuardedAsyncToolCallHandlerTest {
     } finally {
       transportScheduler.dispose();
     }
+  }
+
+  @Test
+  void shouldStartAsyncApprovalImmediatelyAndCancelWhenTheCallIsDisposed() {
+    var admission = new AtomicBoolean();
+    var cancelled = new AtomicBoolean();
+    var decision = new CompletableFuture<EscalationOutcome>();
+    var resolver = mock(EscalationResolver.class);
+    when(resolver.resolveAsync(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              admission.set(true);
+              return Optional.of(
+                  new PendingDecision<>(decision, () -> cancelled.set(true))
+                      .map(outcome -> outcome));
+            });
+    var subscription = waitingFor(resolver).subscribe();
+    assertTrue(admission.get());
+    assertFalse(cancelled.get());
+    subscription.dispose();
+    assertTrue(cancelled.get());
+  }
+
+  @Test
+  void shouldRejectWhenAsyncResolverFailsOrHasNoDecision() {
+    var resolver = mock(EscalationResolver.class);
+    when(resolver.resolveAsync(any(), any()))
+        .thenReturn(
+            Optional.of(
+                new PendingDecision<>(
+                    CompletableFuture.failedFuture(new IllegalStateException()), () -> {})));
+    assertEquals(
+        "Tool call not approved: approval resolver failed: IllegalStateException",
+        firstText(waitingFor(resolver).block()));
+    when(resolver.resolveAsync(any(), any()))
+        .thenReturn(
+            Optional.of(new PendingDecision<>(CompletableFuture.completedFuture(null), () -> {})));
+    assertEquals(
+        "Tool call not approved: approval resolver returned no outcome",
+        firstText(waitingFor(resolver).block()));
+  }
+
+  private static Mono<McpSchema.CallToolResult> waitingFor(EscalationResolver resolver) {
+    var handler =
+        new GuardedAsyncToolCallHandler(
+            (exchange, request) -> Mono.just(okResult("approved")),
+            context -> new ChainVerdict(new Escalate("review"), List.of()),
+            PASS_THROUGH,
+            AgentIdResolver.clientInfoName(),
+            FIXED_CLOCK,
+            resolver);
+    return handler.apply(null, new McpSchema.CallToolRequest("send", Map.of()));
   }
 
   @Test

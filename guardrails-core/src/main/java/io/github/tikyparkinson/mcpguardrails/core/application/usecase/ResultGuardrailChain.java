@@ -53,6 +53,11 @@ public final class ResultGuardrailChain implements EvaluateToolResultUseCase {
   }
 
   @Override
+  public boolean isNoOp() {
+    return guardrails.isEmpty();
+  }
+
+  @Override
   public ResultVerdict evaluate(ToolResultContext context) {
     Objects.requireNonNull(context, "context");
     List<ResultEvaluation> evaluations = new ArrayList<>(guardrails.size());

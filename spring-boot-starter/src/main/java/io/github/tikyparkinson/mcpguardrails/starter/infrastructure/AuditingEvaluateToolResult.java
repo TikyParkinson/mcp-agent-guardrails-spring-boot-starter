@@ -53,6 +53,11 @@ public final class AuditingEvaluateToolResult implements EvaluateToolResultUseCa
   }
 
   @Override
+  public boolean isNoOp() {
+    return delegate.isNoOp();
+  }
+
+  @Override
   public ResultVerdict evaluate(ToolResultContext context) {
     ResultVerdict verdict = delegate.evaluate(context);
     for (ResultEvaluation evaluation : verdict.evaluations()) {

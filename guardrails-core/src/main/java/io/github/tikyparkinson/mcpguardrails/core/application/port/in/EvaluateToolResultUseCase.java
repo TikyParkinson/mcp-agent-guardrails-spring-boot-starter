@@ -23,4 +23,9 @@ public interface EvaluateToolResultUseCase {
 
   /** Evaluates the tool result. Never returns null. */
   ResultVerdict evaluate(ToolResultContext context);
+
+  /** True when the result can pass through without constructing an inspection context. */
+  default boolean isNoOp() {
+    return false;
+  }
 }

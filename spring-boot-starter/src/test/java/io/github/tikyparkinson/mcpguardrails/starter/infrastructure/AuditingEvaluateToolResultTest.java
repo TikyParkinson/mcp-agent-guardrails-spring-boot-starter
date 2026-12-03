@@ -19,12 +19,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.tikyparkinson.mcpguardrails.audit.application.port.in.RecordAuditEventUseCase;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEvent;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEventType;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.NewAuditEvent;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolResultUseCase;
+import io.github.tikyparkinson.mcpguardrails.core.application.usecase.ResultGuardrailChain;
 import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Block;
 import io.github.tikyparkinson.mcpguardrails.core.domain.PassThrough;
@@ -55,6 +57,11 @@ class AuditingEvaluateToolResultTest {
           false);
 
   private final RecordingBus bus = new RecordingBus();
+
+  @Test
+  void shouldReportNoInspectionWhenTheAuditedChainIsEmpty() {
+    assertTrue(new AuditingEvaluateToolResult(new ResultGuardrailChain(List.of()), bus).isNoOp());
+  }
 
   @Test
   void shouldMapEachResultDecisionToItsEventTypeWhenRecording() {

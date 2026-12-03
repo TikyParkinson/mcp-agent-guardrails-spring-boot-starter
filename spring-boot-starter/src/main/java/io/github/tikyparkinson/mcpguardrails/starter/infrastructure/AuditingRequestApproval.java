@@ -116,7 +116,16 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
             ? result.thenApply(recordDecision)
             : result
                 .thenApplyAsync(recordDecision, completionExecutor)
-                .exceptionallyCompose(error -> result);
+                .exceptionallyCompose(
+                    error -> {
+                      if (!result.isCompletedExceptionally()) {
+                        LOG.warn(
+                            "could not schedule the audit of an escalation for tool '{}'",
+                            toolName,
+                            error);
+                      }
+                      return result;
+                    });
     return new PendingDecision<>(audited, pending.onCancel());
   }
 

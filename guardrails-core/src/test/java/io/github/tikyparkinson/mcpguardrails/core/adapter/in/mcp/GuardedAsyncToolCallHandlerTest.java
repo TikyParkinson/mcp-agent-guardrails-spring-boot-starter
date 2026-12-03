@@ -50,6 +50,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /** Covers async MCP tool specification decoration and invocation handling (H-04). */
 class GuardedAsyncToolCallHandlerTest {
@@ -177,6 +178,36 @@ class GuardedAsyncToolCallHandlerTest {
         rejected.apply(null, new McpSchema.CallToolRequest("send", Map.of())).block();
     assertTrue(rejectedResult.isError());
     assertEquals("Tool call not approved: denied by alice", firstText(rejectedResult));
+  }
+
+  @Test
+  void shouldRunApprovalOutsideTheTransportScheduler() {
+    GuardedAsyncToolCallHandler handler =
+        new GuardedAsyncToolCallHandler(
+            (ex, req) -> Mono.just(okResult("approved")),
+            ctx -> {
+              assertTrue(Schedulers.isInNonBlockingThread());
+              return new ChainVerdict(new Escalate("review"), List.of());
+            },
+            PASS_THROUGH,
+            AgentIdResolver.clientInfoName(),
+            FIXED_CLOCK,
+            (ctx, verdict) -> {
+              assertFalse(Schedulers.isInNonBlockingThread());
+              return new ApprovedExecution("reviewer");
+            });
+
+    var transportScheduler = Schedulers.newSingle("mcp-transport-test");
+    try {
+      McpSchema.CallToolResult result =
+          handler
+              .apply(null, new McpSchema.CallToolRequest("send", Map.of()))
+              .subscribeOn(transportScheduler)
+              .block(java.time.Duration.ofSeconds(5));
+      assertEquals("approved", firstText(result));
+    } finally {
+      transportScheduler.dispose();
+    }
   }
 
   @Test

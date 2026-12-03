@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiFunction;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Inbound MCP adapter for asynchronous tool specifications: evaluates the inbound guardrail chain
@@ -98,11 +99,18 @@ public final class GuardedAsyncToolCallHandler
           GuardedToolCallHandler.errorResult(
               "Tool call requires approval (escalated by guardrails): " + reason));
     }
-    return switch (GuardedToolCallHandler.safeResolve(escalationResolver, context, verdict)) {
-      case ApprovedExecution _ -> guardedDelegate(exchange, request, context);
-      case RejectedExecution(String why) ->
-          Mono.just(GuardedToolCallHandler.errorResult("Tool call not approved: " + why));
-    };
+    // Approval may wait for a person. Keep that wait off the transport's subscription thread.
+    return Mono.fromCallable(
+            () -> GuardedToolCallHandler.safeResolve(escalationResolver, context, verdict))
+        .subscribeOn(Schedulers.boundedElastic())
+        .flatMap(
+            outcome ->
+                switch (outcome) {
+                  case ApprovedExecution _ -> guardedDelegate(exchange, request, context);
+                  case RejectedExecution(String why) ->
+                      Mono.just(
+                          GuardedToolCallHandler.errorResult("Tool call not approved: " + why));
+                });
   }
 
   private Mono<McpSchema.CallToolResult> guardedDelegate(

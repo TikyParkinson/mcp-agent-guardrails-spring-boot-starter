@@ -123,9 +123,10 @@ influence.
 
 ## What this guardrail cannot do
 
-It cannot pause without holding a thread. The MCP handler this project decorates is synchronous,
-so holding an invocation means holding its thread; there is no way around that short of taking the
-guardrails to the SDK's asynchronous mode. The quotas above exist because of it.
+The default approval channel holds a thread while it waits. Synchronous MCP calls hold their
+calling thread. For asynchronous MCP calls, the adapter schedules the approval wait on Reactor's
+bounded blocking-work scheduler so the transport thread can keep serving requests. The same
+approval deadlines and quotas apply to both modes.
 
 It does not decide who may approve, and it does not verify that the approver is who they claim.
 Both belong to the channel you expose.

@@ -182,7 +182,11 @@ resultado por la cadena de salida:
    - `textContents`: el texto de cada `McpSchema.TextContent` y el de cada
      `McpSchema.EmbeddedResource` cuyo `resource()` sea `TextResourceContents`, en orden de
      aparición;
-   - `structuredContent`: `result.structuredContent()` si es `Map<String,Object>`, si no vacío;
+   - `structuredContent`: los campos originales si el resultado estructurado es un mapa. La
+     proyección añade otros valores estructurados, metadatos y descriptores de recursos bajo una
+     clave reservada sin colisiones (`$mcp` o su variante numerada). Estos campos se inspeccionan
+     en modo de solo lectura y nunca se insertan en la respuesta MCP. Los filtros integrados
+     bloquean si la inspección requerida queda incompleta;
    - `error`: `Boolean.TRUE.equals(result.isError())`;
    - `agentId`, `toolName`, `occurredAt`: los mismos que se usaron en la entrada.
 3. `switch (resultUseCase.evaluate(context).finalDecision())`:

@@ -87,7 +87,9 @@ public final class ValueFlattener {
         case Map<?, ?> map -> collectMap(path, map, depth);
         case List<?> list -> collectList(path, list, depth);
         case null, default -> {
-          // numbers, booleans and nulls cannot hold a credential
+          if (value != null && !(value instanceof Number) && !(value instanceof Boolean)) {
+            complete = false;
+          }
         }
       }
     }
@@ -121,7 +123,7 @@ public final class ValueFlattener {
           return;
         }
         Object key = entry.getKey();
-        String childPath = path.isEmpty() ? String.valueOf(key) : path + "." + key;
+        String childPath = path + "{value#" + keyIndex + "}";
         if (key instanceof String text) {
           collectText(path + "{key#" + keyIndex + "}", text);
         }

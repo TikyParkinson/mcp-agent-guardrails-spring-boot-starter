@@ -219,11 +219,15 @@ class GuardedToolCallHandlerOutboundTest {
   }
 
   @Test
-  void shouldExposeEmptyStructuredContentWhenResultHasNone() {
+  void shouldExposeNonMapStructuredContentAndMetadataForInspection() {
     // given: structuredContent is optional and may be of any type
     AtomicReference<ToolResultContext> seen = new AtomicReference<>();
     McpSchema.CallToolResult original =
-        new McpSchema.CallToolResult(List.of(), null, "not a map", null);
+        new McpSchema.CallToolResult(
+            List.of(new McpSchema.TextContent(null, "body", Map.of("trace", "entry"))),
+            null,
+            List.of("item"),
+            Map.of("trace", "result"));
     GuardedToolCallHandler handler =
         handler(
             (ex, req) -> original,
@@ -236,13 +240,46 @@ class GuardedToolCallHandlerOutboundTest {
     handler.apply(exchange, REQUEST);
 
     // then
-    assertEquals(Map.of(), seen.get().structuredContent());
+    assertEquals(
+        Map.of(
+            "$mcp",
+            Map.of(
+                "structuredValue", List.of("item"),
+                "resultMeta", Map.of("trace", "result"),
+                "contentFields", List.of(Map.of("meta", Map.of("trace", "entry"))))),
+        seen.get().structuredContent());
     assertFalse(seen.get().error());
   }
 
   @Test
-  void shouldSkipNullStructuredValuesWhenBuildingContext() {
-    // given: null values carry no secret and would break the immutable copy
+  void shouldKeepStructuredFieldsWhenAddingMetadataToTheInspection() {
+    AtomicReference<ToolResultContext> seen = new AtomicReference<>();
+    McpSchema.CallToolResult original =
+        new McpSchema.CallToolResult(
+            List.of(),
+            false,
+            Map.of("$mcp", "original", "$mcp0", "also original"),
+            Map.of("trace", "marker"));
+    GuardedToolCallHandler handler =
+        handler(
+            (ex, req) -> original,
+            context -> {
+              seen.set(context);
+              return new ResultVerdict(new PassThrough(), List.of());
+            });
+
+    assertSame(original, handler.apply(exchange, REQUEST));
+    assertEquals(
+        Map.of(
+            "$mcp", "original",
+            "$mcp0", "also original",
+            "$mcp1", Map.of("resultMeta", Map.of("trace", "marker"))),
+        seen.get().structuredContent());
+  }
+
+  @Test
+  void shouldPreserveNamesOfStructuredFieldsWithNullValuesForInspection() {
+    // A null value cannot be copied into the map, but its field name still needs inspection.
     AtomicReference<ToolResultContext> seen = new AtomicReference<>();
     Map<String, Object> structured = new java.util.HashMap<>();
     structured.put("present", "value");
@@ -261,7 +298,9 @@ class GuardedToolCallHandlerOutboundTest {
     handler.apply(exchange, REQUEST);
 
     // then
-    assertEquals(Map.of("present", "value"), seen.get().structuredContent());
+    assertEquals(
+        Map.of("present", "value", "$mcp", Map.of("nullValueKeys", List.of("absent"))),
+        seen.get().structuredContent());
   }
 
   @Test

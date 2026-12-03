@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `guardrails`: extend MCP result inspection, keep diagnostics positional, and isolate async approval waits
 - `guardrails`: security hardening across guardrails, in-memory stores and CI (#17)
 - `release`: avoid Maven Central publish timeout
 

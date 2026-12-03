@@ -99,7 +99,7 @@ class InjectionEvasionTest {
     // some internal folded copy
     assertTrue(
         result.findings().stream()
-            .anyMatch(finding -> finding.argumentPath().startsWith("payload")));
+            .anyMatch(finding -> finding.argumentPath().startsWith("{value#")));
   }
 
   @Test

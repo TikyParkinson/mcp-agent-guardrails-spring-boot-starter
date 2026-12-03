@@ -84,7 +84,7 @@ public final class InjectionResultGuardrail implements ResultGuardrail {
               .formatted(describe(structured)));
     }
     if (!outcome.complete()) {
-      return new Block("tool result too large to scan for indirect prompt injection");
+      return new Block("tool result could not be fully scanned for indirect prompt injection");
     }
 
     List<String> originals = context.textContents();

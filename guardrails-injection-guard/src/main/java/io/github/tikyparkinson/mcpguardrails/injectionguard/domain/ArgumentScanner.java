@@ -83,7 +83,9 @@ public final class ArgumentScanner {
         case Map<?, ?> map -> scanMapEntries(path, map, depth);
         case List<?> list -> scanList(path, list, depth);
         case null, default -> {
-          // non-string leaf: not a text vector
+          if (value != null && !(value instanceof Number) && !(value instanceof Boolean)) {
+            complete = false;
+          }
         }
       }
     }
@@ -101,17 +103,12 @@ public final class ArgumentScanner {
         }
         Object key = entry.getKey();
         if (key instanceof String keyText) {
-          applyRules(keyPath(path, keyIndex), keyText);
+          applyRules(path + "{key#" + keyIndex + "}", keyText);
         }
-        String childPath = path.isEmpty() ? String.valueOf(key) : path + "." + key;
+        String childPath = path + "{value#" + keyIndex + "}";
         scanValue(childPath, entry.getValue(), depth + 1);
         keyIndex++;
       }
-    }
-
-    private static String keyPath(String parentPath, int keyIndex) {
-      String marker = "{key#" + keyIndex + "}";
-      return parentPath.isEmpty() ? marker : parentPath + "." + marker;
     }
 
     private void scanList(String path, List<?> list, int depth) {
@@ -124,8 +121,8 @@ public final class ArgumentScanner {
     }
 
     /**
-     * Matched against the folded form so a rule written in ASCII still fires on an argument dressed
-     * up with look-alike characters. The finding still names the argument as it arrived.
+     * Match the folded form so ASCII rules can recognize look-alike characters. Report only the
+     * positional path to the matched text.
      */
     private void applyRules(String path, String text) {
       visited++;

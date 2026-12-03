@@ -43,6 +43,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -73,6 +74,8 @@ public final class GuardedToolCallHandler
 
   /** Ceiling on Base64 blob size decoded for printable-text inspection. */
   private static final int MAX_BLOB_DECODE_LENGTH = 64 * 1024;
+
+  private static final Object UNINSPECTED_TEXT_RESOURCE = new Object();
 
   private static final EvaluateToolResultUseCase NO_OUTBOUND_GUARDRAILS =
       context -> new ResultVerdict(new PassThrough(), List.of());
@@ -297,19 +300,112 @@ public final class GuardedToolCallHandler
                     && cp != '\t');
   }
 
-  /** Structured content is exposed read-only so guardrails can scan it; it is never rewritten. */
+  /** Non-redactable textual fields are included in structured inspection. */
   private static Map<String, Object> structuredContent(McpSchema.CallToolResult result) {
-    if (!(result.structuredContent() instanceof Map<?, ?> structured)) {
-      return Map.of();
-    }
     Map<String, Object> scannable = new LinkedHashMap<>();
-    structured.forEach(
-        (key, value) -> {
-          if (value != null) {
-            scannable.put(String.valueOf(key), value);
-          }
-        });
+    Map<String, Object> extra = new LinkedHashMap<>();
+    if (result.structuredContent() instanceof Map<?, ?> structured) {
+      List<String> nullValueKeys = new ArrayList<>();
+      structured.forEach(
+          (key, value) -> {
+            String name = String.valueOf(key);
+            if (value == null) {
+              nullValueKeys.add(name);
+            } else {
+              scannable.put(name, value);
+            }
+          });
+      if (!nullValueKeys.isEmpty()) {
+        extra.put("nullValueKeys", nullValueKeys);
+      }
+    } else {
+      addPresent(extra, "structuredValue", result.structuredContent());
+    }
+    addMetadata(extra, "resultMeta", result.meta());
+    List<Map<String, Object>> contentFields =
+        result.content().stream()
+            .map(GuardedToolCallHandler::nonRedactableFields)
+            .filter(fields -> !fields.isEmpty())
+            .toList();
+    if (!contentFields.isEmpty()) {
+      extra.put("contentFields", contentFields);
+    }
+    if (!extra.isEmpty()) {
+      scannable.put(availableInspectionKey(scannable), extra);
+    }
     return scannable;
+  }
+
+  private static Map<String, Object> nonRedactableFields(McpSchema.Content content) {
+    Map<String, Object> fields = new LinkedHashMap<>();
+    addMetadata(fields, "meta", content.meta());
+    if (content instanceof McpSchema.Annotated annotated && annotated.annotations() != null) {
+      addPresent(fields, "lastModified", annotated.annotations().lastModified());
+    }
+    switch (content) {
+      case McpSchema.EmbeddedResource embedded ->
+          inspectResourceFields(fields, embedded.resource());
+      case McpSchema.ResourceLink link -> {
+        addPresent(fields, "uri", link.uri());
+        addPresent(fields, "name", link.name());
+        addPresent(fields, "title", link.title());
+        addPresent(fields, "description", link.description());
+        addPresent(fields, "mimeType", link.mimeType());
+      }
+      case McpSchema.ImageContent image -> addPresent(fields, "mimeType", image.mimeType());
+      case McpSchema.AudioContent audio -> addPresent(fields, "mimeType", audio.mimeType());
+      default -> {
+        // Text body is already included in the redactable projection.
+      }
+    }
+    return fields;
+  }
+
+  private static void inspectResourceFields(
+      Map<String, Object> fields, McpSchema.ResourceContents resource) {
+    addPresent(fields, "uri", resource.uri());
+    addPresent(fields, "mimeType", resource.mimeType());
+    addMetadata(fields, "resourceMeta", resource.meta());
+    if (resource instanceof McpSchema.BlobResourceContents blob
+        && isTextMediaType(blob.mimeType())
+        && !blob.blob().isBlank()
+        && decodePrintableBlob(blob.blob()).isEmpty()) {
+      // The payload is text, but could not be decoded within the inspection limits.
+      fields.put("uninspectedTextResource", UNINSPECTED_TEXT_RESOURCE);
+    }
+  }
+
+  private static boolean isTextMediaType(String mimeType) {
+    if (mimeType == null) {
+      return false;
+    }
+    String type = mimeType.split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
+    return type.startsWith("text/")
+        || type.equals("application/json")
+        || type.equals("application/xml")
+        || type.endsWith("+json")
+        || type.endsWith("+xml");
+  }
+
+  private static String availableInspectionKey(Map<String, Object> structured) {
+    String key = "$mcp";
+    for (int suffix = 0; structured.containsKey(key); suffix++) {
+      key = "$mcp" + suffix;
+    }
+    return key;
+  }
+
+  private static void addMetadata(
+      Map<String, Object> fields, String key, Map<String, Object> metadata) {
+    if (metadata != null && !metadata.isEmpty()) {
+      fields.put(key, metadata);
+    }
+  }
+
+  private static void addPresent(Map<String, Object> fields, String key, Object value) {
+    if (value != null) {
+      fields.put(key, value);
+    }
   }
 
   private static McpSchema.CallToolResult redacted(

@@ -60,8 +60,13 @@ identity, exactly as before the SPI existed.
 
 Outbound guardrails see every redactable text of the result — the text of each `TextContent` and
 of each `EmbeddedResource` carrying textual contents, so a tool returning a file as a resource is
-inspected too — which they may redact positionally, plus its structured content, which is
-read-only: a secret found there can only be answered with `Block`.
+inspected too — which they may redact positionally. The read-only structured inspection includes
+the result's structured value, result and content metadata, and resource descriptors. Existing
+structured map fields retain their names. Additional fields are grouped under a reserved
+`$mcp` key, with a numeric suffix if that key is already present. Findings in read-only fields
+can only be answered with `Block`. The built-in result inspectors also block incomplete
+inspection, including text blobs that cannot be decoded within the inspection limit. Binary
+image and audio payloads remain outside text inspection.
 
 ## Agent identity
 

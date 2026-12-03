@@ -167,7 +167,8 @@ class ResultScannerTest {
     assertEquals(1, result.structuredFindings().size());
     assertEquals("reveal-system-prompt", result.structuredFindings().getFirst().ruleId());
     assertEquals(
-        "result.structured.body.note", result.structuredFindings().getFirst().argumentPath());
+        "result.structured.{value#0}{value#0}",
+        result.structuredFindings().getFirst().argumentPath());
   }
 
   @Test

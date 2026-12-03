@@ -103,7 +103,7 @@ public final class GuardedAsyncToolCallHandler
     return Mono.defer(() -> approvalOutcome(context, verdict))
         .switchIfEmpty(Mono.just(new RejectedExecution("approval resolver returned no outcome")))
         .onErrorResume(
-            RuntimeException.class,
+            Exception.class,
             failure ->
                 Mono.just(
                     new RejectedExecution(

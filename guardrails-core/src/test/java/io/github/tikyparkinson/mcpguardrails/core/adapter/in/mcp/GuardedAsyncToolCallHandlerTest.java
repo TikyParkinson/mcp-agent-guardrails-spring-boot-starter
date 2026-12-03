@@ -44,6 +44,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.modelcontextprotocol.server.McpAsyncServerExchange;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -51,7 +52,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
@@ -240,6 +243,7 @@ class GuardedAsyncToolCallHandlerTest {
   @Test
   void shouldRejectWhenAsyncResolverFailsOrHasNoDecision() {
     var resolver = mock(EscalationResolver.class);
+    var delegateCalls = new AtomicInteger();
     when(resolver.resolveAsync(any(), any()))
         .thenReturn(
             Optional.of(
@@ -247,19 +251,52 @@ class GuardedAsyncToolCallHandlerTest {
                     CompletableFuture.failedFuture(new IllegalStateException()), () -> {})));
     assertEquals(
         "Tool call not approved: approval resolver failed: IllegalStateException",
-        firstText(waitingFor(resolver).block()));
+        firstText(waitingFor(resolver, delegateCalls).block()));
+    assertEquals(0, delegateCalls.get());
     when(resolver.resolveAsync(any(), any()))
         .thenReturn(
             Optional.of(new PendingDecision<>(CompletableFuture.completedFuture(null), () -> {})));
     assertEquals(
         "Tool call not approved: approval resolver returned no outcome",
-        firstText(waitingFor(resolver).block()));
+        firstText(waitingFor(resolver, delegateCalls).block()));
+    assertEquals(0, delegateCalls.get());
+  }
+
+  @Test
+  void shouldRejectWhenAsyncResolverFailsWithACheckedException() {
+    var resolver = mock(EscalationResolver.class);
+    var delegateCalls = new AtomicInteger();
+    when(resolver.resolveAsync(any(), any()))
+        .thenReturn(
+            Optional.of(
+                new PendingDecision<>(
+                    CompletableFuture.failedFuture(new TimeoutException()), () -> {})));
+    assertEquals(
+        "Tool call not approved: approval resolver failed: TimeoutException",
+        firstText(waitingFor(resolver, delegateCalls).block()));
+    when(resolver.resolveAsync(any(), any()))
+        .thenReturn(
+            Optional.of(
+                new PendingDecision<>(
+                    CompletableFuture.failedFuture(new IOException()), () -> {})));
+    assertEquals(
+        "Tool call not approved: approval resolver failed: IOException",
+        firstText(waitingFor(resolver, delegateCalls).block()));
+    assertEquals(0, delegateCalls.get());
   }
 
   private static Mono<McpSchema.CallToolResult> waitingFor(EscalationResolver resolver) {
+    return waitingFor(resolver, new AtomicInteger());
+  }
+
+  private static Mono<McpSchema.CallToolResult> waitingFor(
+      EscalationResolver resolver, AtomicInteger delegateCalls) {
     var handler =
         new GuardedAsyncToolCallHandler(
-            (exchange, request) -> Mono.just(okResult("approved")),
+            (exchange, request) -> {
+              delegateCalls.incrementAndGet();
+              return Mono.just(okResult("approved"));
+            },
             context -> new ChainVerdict(new Escalate("review"), List.of()),
             PASS_THROUGH,
             AgentIdResolver.clientInfoName(),

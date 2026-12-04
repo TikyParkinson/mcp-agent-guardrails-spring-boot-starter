@@ -1,19 +1,20 @@
-## What does this PR do?
+## Resumen
 
-<!-- One-sentence summary. Link the issue: Fixes #123 -->
+<!-- Describe el cambio y enlaza la issue que cierra. Sustituye N por su número. -->
 
-## Type of change
+Closes #N
 
-- [ ] `feat` — new functionality
-- [ ] `fix` — bug fix
-- [ ] `deps` — dependency bump (GA verified on Maven Central)
+## Tipo de cambio
+
+- [ ] `feat` — nueva funcionalidad
+- [ ] `fix` — corrección
+- [ ] `deps` — actualización de dependencias (GA verificada en Maven Central)
 - [ ] `docs` / `test` / `refactor` / `build` / `ci` / `chore`
 
-## Checklist
+## Comprobaciones
 
-- [ ] Commits follow [docs/COMMIT_CONVENTIONS.md](../docs/COMMIT_CONVENTIONS.md)
-- [ ] `mvn verify` passes locally (tests, Jacoco ≥ 80/80, Spotless, Checkstyle)
-- [ ] No Spring imports in `domain`/`application` layers (ARCHITECTURE.md §3)
-- [ ] Module spec in `docs/specs/` updated if a contract changed
-- [ ] Module README updated if configuration properties or ports changed
-- [ ] [CHANGELOG.md](../CHANGELOG.md) updated under `[Unreleased]` (for feat/fix/deps/refactor/perf)
+- [ ] Los commits siguen [docs/COMMIT_CONVENTIONS.md](../docs/COMMIT_CONVENTIONS.md).
+- [ ] He ejecutado las pruebas pertinentes; `mvn verify` pasa localmente o he explicado por qué no pude ejecutarlo.
+- [ ] No hay imports de Spring en `domain` ni `application` (ARCHITECTURE.md §3).
+- [ ] He actualizado las especificaciones si cambiaron contratos y los README si cambiaron propiedades o puertos; o he indicado que no aplica.
+- [ ] He actualizado `CHANGELOG.md` bajo `[Unreleased]` cuando corresponde, o he explicado por qué no aplica.

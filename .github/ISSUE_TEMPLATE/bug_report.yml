@@ -1,40 +1,61 @@
-name: Bug report
-description: Something is broken
-labels: ["bug"]
+name: Error
+description: Informar de un comportamiento defectuoso
+labels: ["type: bug"]
 body:
   - type: textarea
-    id: description
+    id: context
     attributes:
-      label: Describe the bug
-      description: What happened, and what did you expect instead?
+      label: Contexto
+      description: Describe el comportamiento observado y el esperado. No publiques vulnerabilidades aquí; usa SECURITY.md.
     validations:
       required: true
   - type: input
-    id: version
+    id: starter
     attributes:
-      label: Project version
-      placeholder: "0.1.0"
+      label: Versión del starter afectada
+    validations:
+      required: true
+  - type: input
+    id: spring
+    attributes:
+      label: Versión de Spring Boot afectada
+    validations:
+      required: true
+  - type: input
+    id: java
+    attributes:
+      label: Versión de Java afectada
     validations:
       required: true
   - type: input
     id: environment
     attributes:
-      label: Environment
-      description: JVM version, Spring Boot version, MCP SDK version, OS
-      placeholder: "JDK 25, Spring Boot 4.1.0, MCP SDK 2.0.0, macOS 15"
-    validations:
-      required: true
+      label: Entorno
+      description: Incluye la versión del SDK MCP y el sistema operativo.
   - type: textarea
     id: reproduction
     attributes:
-      label: Steps to reproduce
-      description: Ideally a minimal failing test case. Use ``` fences for code and stack traces.
+      label: Pasos para reproducir
+      description: Incluye, si es posible, una prueba mínima con datos sintéticos.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Criterios de aceptación
+      description: Indica cómo se comprobará la corrección.
     validations:
       required: true
   - type: checkboxes
+    id: done
+    attributes:
+      label: Definición de hecho
+      options:
+        - label: La corrección tiene pruebas y la documentación o especificación se actualiza si corresponde.
+  - type: checkboxes
     id: security
     attributes:
-      label: Security check
+      label: Seguridad
       options:
-        - label: This is NOT a security vulnerability (those go through SECURITY.md, never public issues)
+        - label: Esto no es una vulnerabilidad de seguridad; las vulnerabilidades se comunican mediante SECURITY.md, nunca en una issue pública.
           required: true

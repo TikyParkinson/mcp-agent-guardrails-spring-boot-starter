@@ -1,0 +1,24 @@
+name: Tarea
+description: Registrar un trabajo pequeño y verificable
+labels: ["type: task"]
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Contexto
+      description: Explica el trabajo y enlaza su issue padre cuando corresponda.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Criterios de aceptación
+      description: Describe resultados verificables y dependencias conocidas.
+    validations:
+      required: true
+  - type: checkboxes
+    id: done
+    attributes:
+      label: Definición de hecho
+      options:
+        - label: El trabajo está revisado y se han actualizado las pruebas y la documentación necesarias.

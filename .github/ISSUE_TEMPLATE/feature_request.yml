@@ -1,34 +1,52 @@
-name: Feature request
-description: Suggest an improvement or a new capability
-labels: ["enhancement"]
+name: Funcionalidad
+description: Proponer una mejora o capacidad
+labels: ["type: feature"]
 body:
   - type: textarea
-    id: problem
+    id: context
     attributes:
-      label: What problem does this solve?
-      description: Describe the use case, not just the solution.
+      label: Contexto
+      description: Explica el problema y el caso de uso antes de proponer una solución.
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed solution
-      description: >
-        How should it work? Remember the architecture rules: new capabilities usually mean a
-        new port implementation or a new Guardrail, not changes to domain contracts.
+      label: Propuesta
+      description: Describe el comportamiento deseado y el módulo afectado, respetando ARCHITECTURE.md.
     validations:
       required: true
-  - type: dropdown
-    id: module
+  - type: input
+    id: starter
     attributes:
-      label: Affected module
-      options:
-        - guardrails-core
-        - guardrails-audit
-        - guardrails-authz
-        - guardrails-injection-guard
-        - guardrails-ratelimit
-        - spring-boot-starter
-        - new module
+      label: Versión del starter afectada
+      description: Indica la versión o escribe «no aplica».
     validations:
       required: true
+  - type: input
+    id: spring
+    attributes:
+      label: Versión de Spring Boot afectada
+      description: Indica la versión o escribe «no aplica».
+    validations:
+      required: true
+  - type: input
+    id: java
+    attributes:
+      label: Versión de Java afectada
+      description: Indica la versión o escribe «no aplica».
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Criterios de aceptación
+      description: Describe resultados observables y, si procede, divídelos en sub-issues.
+    validations:
+      required: true
+  - type: checkboxes
+    id: done
+    attributes:
+      label: Definición de hecho
+      options:
+        - label: Las pruebas cubren el comportamiento y la documentación o especificación se actualiza si corresponde.

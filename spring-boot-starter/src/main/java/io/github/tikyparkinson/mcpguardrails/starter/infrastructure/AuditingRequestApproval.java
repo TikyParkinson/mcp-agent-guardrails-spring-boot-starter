@@ -63,14 +63,13 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
   private final Executor automaticExecutor;
   private final Clock clock;
 
+  /**
+   * Creates a standalone decorator that publishes on the calling thread. The Starter supplies
+   * managed executors for asynchronous publication.
+   */
   public AuditingRequestApproval(
       RequestApprovalUseCase delegate, RecordAuditEventUseCase auditBus) {
-    this(
-        delegate,
-        auditBus,
-        ApprovalAuditDispatcher.humanExecutor(),
-        ApprovalAuditDispatcher.automaticExecutor(),
-        Clock.systemUTC());
+    this(delegate, auditBus, Runnable::run, Runnable::run, Clock.systemUTC());
   }
 
   AuditingRequestApproval(

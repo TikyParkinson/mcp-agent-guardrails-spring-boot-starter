@@ -57,11 +57,11 @@ final class ApprovalAuditDispatcher implements AutoCloseable {
     return new AuditingRequestApproval(useCase, auditBus, humanExecutor, automaticExecutor, clock);
   }
 
-  static ExecutorService humanExecutor() {
+  private static ExecutorService humanExecutor() {
     return newExecutor(HUMAN_AUDIT_WORKERS, "mcp-human-approval-audit-");
   }
 
-  static ExecutorService automaticExecutor() {
+  private static ExecutorService automaticExecutor() {
     return newExecutor(AUTOMATIC_AUDIT_WORKERS, "mcp-automatic-approval-audit-");
   }
 

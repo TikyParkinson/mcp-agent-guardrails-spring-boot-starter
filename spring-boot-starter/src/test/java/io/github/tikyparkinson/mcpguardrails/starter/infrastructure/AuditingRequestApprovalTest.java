@@ -257,6 +257,22 @@ class AuditingRequestApprovalTest {
   }
 
   @Test
+  void shouldPublishBeforeReturningTheDecisionWhenTheDecoratorIsConstructedDirectly() {
+    var service =
+        new RequestApprovalService(
+            new InMemoryApprovalRequestAdapter(1, 1),
+            new ApprovalPolicy(Duration.ofSeconds(5), 1, 1, false));
+    var decorator = new AuditingRequestApproval(service, bus);
+    var pending =
+        decorator.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
+
+    var decision = new Approved("approver");
+    assertTrue(service.resolve(service.pendingApprovals().getFirst().id(), decision));
+    assertSame(decision, pending.result().toCompletableFuture().getNow(null));
+    assertEquals("approved by approver", bus.events.getFirst().detail());
+  }
+
+  @Test
   void shouldHonorTheDecisionWhenTheAuditExecutorRejectsTheEvent() {
     var service =
         new RequestApprovalService(

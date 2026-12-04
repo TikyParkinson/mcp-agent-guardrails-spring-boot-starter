@@ -238,7 +238,7 @@ class GuardedAsyncToolCallHandlerTest {
               entered.countDown();
               try {
                 finish.await(10, TimeUnit.SECONDS);
-              } catch (InterruptedException interrupted) {
+              } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
               }
               return new RejectedExecution("test decision");

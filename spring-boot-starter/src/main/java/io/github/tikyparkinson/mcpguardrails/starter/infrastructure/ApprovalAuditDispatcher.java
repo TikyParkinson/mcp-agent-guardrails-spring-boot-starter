@@ -29,41 +29,65 @@ import org.slf4j.LoggerFactory;
 final class ApprovalAuditDispatcher implements AutoCloseable {
 
   private static final Logger LOG = LoggerFactory.getLogger(ApprovalAuditDispatcher.class);
-  private static final int AUDIT_WORKERS = 20;
+  private static final int HUMAN_AUDIT_WORKERS = 20;
+  private static final int AUTOMATIC_AUDIT_WORKERS = 1;
   private static final int AUDIT_QUEUE_CAPACITY = 40;
 
   private final RecordAuditEventUseCase auditBus;
   private final Clock clock;
-  private final ExecutorService executor;
+  private final ExecutorService humanExecutor;
+  private final ExecutorService automaticExecutor;
 
-  ApprovalAuditDispatcher(RecordAuditEventUseCase auditBus, Clock clock, ExecutorService executor) {
+  ApprovalAuditDispatcher(RecordAuditEventUseCase auditBus, Clock clock) {
+    this(auditBus, clock, humanExecutor(), automaticExecutor());
+  }
+
+  ApprovalAuditDispatcher(
+      RecordAuditEventUseCase auditBus,
+      Clock clock,
+      ExecutorService humanExecutor,
+      ExecutorService automaticExecutor) {
     this.auditBus = auditBus;
     this.clock = clock;
-    this.executor = executor;
+    this.humanExecutor = humanExecutor;
+    this.automaticExecutor = automaticExecutor;
   }
 
   RequestApprovalUseCase decorate(RequestApprovalUseCase useCase) {
-    return new AuditingRequestApproval(useCase, auditBus, executor, clock);
+    return new AuditingRequestApproval(useCase, auditBus, humanExecutor, automaticExecutor, clock);
   }
 
-  static ExecutorService newExecutor() {
+  static ExecutorService humanExecutor() {
+    return newExecutor(HUMAN_AUDIT_WORKERS, "mcp-human-approval-audit-");
+  }
+
+  static ExecutorService automaticExecutor() {
+    return newExecutor(AUTOMATIC_AUDIT_WORKERS, "mcp-automatic-approval-audit-");
+  }
+
+  private static ExecutorService newExecutor(int workers, String threadPrefix) {
     var pool =
         new ThreadPoolExecutor(
-            AUDIT_WORKERS,
-            AUDIT_WORKERS,
+            workers,
+            workers,
             30,
             TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(AUDIT_QUEUE_CAPACITY),
-            Thread.ofVirtual().name("mcp-approval-audit-", 0).factory());
+            Thread.ofVirtual().name(threadPrefix, 0).factory());
     pool.allowCoreThreadTimeOut(true);
     return pool;
   }
 
   @Override
   public void close() {
-    executor.shutdown();
+    humanExecutor.shutdown();
+    automaticExecutor.shutdown();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
     try {
-      if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
+      boolean humanDrained = humanExecutor.awaitTermination(5, TimeUnit.SECONDS);
+      boolean automaticDrained =
+          automaticExecutor.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+      if (!humanDrained || !automaticDrained) {
         cancelOutstanding();
       }
     } catch (InterruptedException _) {
@@ -73,7 +97,7 @@ final class ApprovalAuditDispatcher implements AutoCloseable {
   }
 
   private void cancelOutstanding() {
-    int dropped = executor.shutdownNow().size();
+    int dropped = humanExecutor.shutdownNow().size() + automaticExecutor.shutdownNow().size();
     LOG.warn(
         "approval audit shutdown interrupted active work and discarded {} queued tasks", dropped);
   }

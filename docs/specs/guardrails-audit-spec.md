@@ -136,9 +136,9 @@ core: los adapters pueden depender de contratos externos).
 Paquete `audit.adapter.out.persistence`.
 
 1. **`InMemoryAuditLogStoreAdapter`** (default): buffer acotado thread-safe
-   (`ArrayDeque` + `synchronized`, o `ConcurrentLinkedDeque` + contador), capacidad máxima
-   configurable (default 1000). Al llenarse, desaloja el primero que se almacenó. Las consultas
-   ordenan los eventos retenidos por hora de ocurrencia. Sin Testcontainers
+   (`NavigableSet` + `synchronized`), capacidad máxima configurable (default 1000). Retiene los
+   eventos de ocurrencia más reciente. Si varios tienen la misma hora, prevalece el último
+   almacenado. Sin Testcontainers
    (no hay store real). El starter lo registrará `@ConditionalOnMissingBean`.
 2. **`JdbcAuditLogStoreAdapter`** (referencia): usa `JdbcClient` de spring-jdbc contra la tabla
    `mcp_audit_log`. DDL de referencia en `src/main/resources/mcp-guardrails-audit-schema.sql`:

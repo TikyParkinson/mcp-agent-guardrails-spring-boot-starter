@@ -59,22 +59,30 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
   private static final String EMITTED_BY = "approval-gate";
   private final RequestApprovalUseCase delegate;
   private final RecordAuditEventUseCase auditBus;
-  private final Executor completionExecutor;
+  private final Executor humanExecutor;
+  private final Executor automaticExecutor;
   private final Clock clock;
 
   public AuditingRequestApproval(
       RequestApprovalUseCase delegate, RecordAuditEventUseCase auditBus) {
-    this(delegate, auditBus, ApprovalAuditDispatcher.newExecutor(), Clock.systemUTC());
+    this(
+        delegate,
+        auditBus,
+        ApprovalAuditDispatcher.humanExecutor(),
+        ApprovalAuditDispatcher.automaticExecutor(),
+        Clock.systemUTC());
   }
 
   AuditingRequestApproval(
       RequestApprovalUseCase delegate,
       RecordAuditEventUseCase auditBus,
-      Executor completionExecutor,
+      Executor humanExecutor,
+      Executor automaticExecutor,
       Clock clock) {
     this.delegate = Objects.requireNonNull(delegate, "delegate");
     this.auditBus = Objects.requireNonNull(auditBus, "auditBus");
-    this.completionExecutor = Objects.requireNonNull(completionExecutor, "completionExecutor");
+    this.humanExecutor = Objects.requireNonNull(humanExecutor, "humanExecutor");
+    this.automaticExecutor = Objects.requireNonNull(automaticExecutor, "automaticExecutor");
     this.clock = Objects.requireNonNull(clock, "clock");
   }
 
@@ -125,7 +133,8 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
     try {
       Instant resolvedAt = clock.instant();
       var event = newEvent(agentId, toolName, decision);
-      completionExecutor.execute(() -> publishAt(event, resolvedAt));
+      Executor executor = isAutomaticRejection(decision) ? automaticExecutor : humanExecutor;
+      executor.execute(() -> publishAt(event, resolvedAt));
     } catch (RuntimeException failure) {
       LOG.warn("could not schedule the audit of an escalation for tool '{}'", toolName, failure);
     }
@@ -156,10 +165,14 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
         agentId, toolName, EMITTED_BY, AuditEventType.APPROVAL_RESOLVED, describe(decision));
   }
 
+  private static boolean isAutomaticRejection(ApprovalDecision decision) {
+    return decision instanceof Rejected rejected && Rejected.SYSTEM.equals(rejected.approver());
+  }
+
   private static String describe(ApprovalDecision decision) {
     return switch (decision) {
       case Approved approved -> "approved by " + approved.approver();
-      case Rejected rejected when Rejected.SYSTEM.equals(rejected.approver()) ->
+      case Rejected rejected when isAutomaticRejection(rejected) ->
           "not approved, no person involved: " + rejected.reason();
       case Rejected rejected -> "rejected by " + rejected.approver() + ": " + rejected.reason();
     };

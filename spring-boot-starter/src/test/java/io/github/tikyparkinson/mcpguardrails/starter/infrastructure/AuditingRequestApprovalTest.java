@@ -60,6 +60,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -216,7 +217,8 @@ class AuditingRequestApprovalTest {
     var auditTasks = new ArrayDeque<Runnable>();
     var gate =
         new ApprovalGate(
-            new AuditingRequestApproval(service, bus, auditTasks::add, RESOLUTION_CLOCK));
+            new AuditingRequestApproval(
+                service, bus, auditTasks::add, auditTasks::add, RESOLUTION_CLOCK));
     var invocation =
         new ToolInvocationContext(
             new AgentId("reviewer"), new ToolName("publish"), WHEN, Map.of(), Map.of());
@@ -267,6 +269,7 @@ class AuditingRequestApprovalTest {
             task -> {
               throw new RejectedExecutionException("test executor closed");
             },
+            Runnable::run,
             RESOLUTION_CLOCK);
     var pending =
         decorator.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
@@ -286,7 +289,9 @@ class AuditingRequestApprovalTest {
         event -> {
           throw new IllegalStateException("test sink unavailable");
         };
-    var decorator = new AuditingRequestApproval(service, broken, Runnable::run, RESOLUTION_CLOCK);
+    var decorator =
+        new AuditingRequestApproval(
+            service, broken, Runnable::run, Runnable::run, RESOLUTION_CLOCK);
     var pending =
         decorator.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
     var decision = new Approved("approver");
@@ -302,7 +307,9 @@ class AuditingRequestApprovalTest {
             new InMemoryApprovalRequestAdapter(maxPending, maxPending),
             new ApprovalPolicy(Duration.ofMinutes(1), maxPending, maxPending, false));
     var auditTasks = new ArrayDeque<Runnable>();
-    var auditor = new AuditingRequestApproval(service, bus, auditTasks::add, RESOLUTION_CLOCK);
+    var auditor =
+        new AuditingRequestApproval(
+            service, bus, auditTasks::add, auditTasks::add, RESOLUTION_CLOCK);
 
     var first =
         auditor.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
@@ -331,6 +338,39 @@ class AuditingRequestApprovalTest {
   }
 
   @Test
+  void shouldQueueHumanDecisionsWhenTheAutomaticAuditQueueIsFull() {
+    var service =
+        new RequestApprovalService(
+            new InMemoryApprovalRequestAdapter(1, 1),
+            new ApprovalPolicy(Duration.ofSeconds(5), 1, 1, false));
+    var humanEvents = new ArrayDeque<Runnable>();
+    var automaticEvents = new ArrayBlockingQueue<Runnable>(1);
+    var auditor =
+        new AuditingRequestApproval(
+            service, bus, humanEvents::add, automaticEvents::add, RESOLUTION_CLOCK);
+
+    var pending =
+        auditor.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
+    for (int attempt = 0; attempt < 2; attempt++) {
+      var limited =
+          auditor.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
+      assertEquals(Rejected.byQuota(1), limited.result().toCompletableFuture().join());
+    }
+    assertEquals(1, automaticEvents.size());
+    assertTrue(humanEvents.isEmpty());
+
+    var decision = new Approved("reviewer");
+    assertTrue(service.resolve(service.pendingApprovals().getFirst().id(), decision));
+    assertSame(decision, pending.result().toCompletableFuture().join());
+    humanEvents.removeFirst().run();
+    assertEquals("approved by reviewer", bus.events.getFirst().detail());
+
+    automaticEvents.remove().run();
+    assertTrue(bus.events.getLast().detail().contains("too many approvals pending"));
+    assertEquals(2, bus.events.size());
+  }
+
+  @Test
   void shouldReturnApprovalWhileToolAndAuditAreStillPending() throws Exception {
     var service =
         new RequestApprovalService(
@@ -339,7 +379,8 @@ class AuditingRequestApprovalTest {
     var auditTasks = new LinkedBlockingQueue<Runnable>();
     var gate =
         new ApprovalGate(
-            new AuditingRequestApproval(service, bus, auditTasks::add, RESOLUTION_CLOCK));
+            new AuditingRequestApproval(
+                service, bus, auditTasks::add, auditTasks::add, RESOLUTION_CLOCK));
     var toolThread = new CompletableFuture<Thread>();
     var allowToolToReturn = new CompletableFuture<Void>();
     var tool =
@@ -403,7 +444,8 @@ class AuditingRequestApprovalTest {
         .thenReturn(
             Optional.of(new PendingDecision<>(lateDecision, cancellations::incrementAndGet)));
     var tasks = new ArrayDeque<Runnable>();
-    var auditor = new AuditingRequestApproval(delegate, bus, tasks::add, RESOLUTION_CLOCK);
+    var auditor =
+        new AuditingRequestApproval(delegate, bus, tasks::add, tasks::add, RESOLUTION_CLOCK);
 
     var first =
         auditor.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
@@ -425,7 +467,8 @@ class AuditingRequestApprovalTest {
   @Test
   void shouldLeaveTheLegacyApprovalFallbackAvailableWhenTheDelegateLacksAsyncSupport() {
     RequestApprovalUseCase delegate = (agent, tool, args, reason, date) -> new Approved("reviewer");
-    var auditor = new AuditingRequestApproval(delegate, bus, Runnable::run, RESOLUTION_CLOCK);
+    var auditor =
+        new AuditingRequestApproval(delegate, bus, Runnable::run, Runnable::run, RESOLUTION_CLOCK);
     assertTrue(auditor.requestApprovalAsync("one", "tool", Map.of(), "review", WHEN).isEmpty());
   }
 

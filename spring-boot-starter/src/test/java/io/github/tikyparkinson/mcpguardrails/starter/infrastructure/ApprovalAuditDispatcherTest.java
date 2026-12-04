@@ -18,6 +18,8 @@ package io.github.tikyparkinson.mcpguardrails.starter.infrastructure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -45,6 +47,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
@@ -106,27 +110,35 @@ class ApprovalAuditDispatcherTest {
             });
   }
 
-  @Test
-  void shouldInterruptRemainingAuditWorkWhenTheShutdownDeadlineExpires() throws Exception {
-    var executor = mock(ExecutorService.class);
-    when(executor.awaitTermination(5, TimeUnit.SECONDS)).thenReturn(false);
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void shouldInterruptRemainingAuditWorkWhenEitherQueueMissesTheDeadline(boolean humanDrained)
+      throws Exception {
+    var human = mock(ExecutorService.class);
+    var automatic = mock(ExecutorService.class);
+    when(human.awaitTermination(5, TimeUnit.SECONDS)).thenReturn(humanDrained);
+    when(automatic.awaitTermination(anyLong(), eq(TimeUnit.NANOSECONDS))).thenReturn(!humanDrained);
     var dispatcher =
-        new ApprovalAuditDispatcher(mock(RecordAuditEventUseCase.class), CLOCK, executor);
+        new ApprovalAuditDispatcher(mock(RecordAuditEventUseCase.class), CLOCK, human, automatic);
 
     dispatcher.close();
 
-    var calls = inOrder(executor);
-    calls.verify(executor).shutdown();
-    calls.verify(executor).awaitTermination(5, TimeUnit.SECONDS);
-    calls.verify(executor).shutdownNow();
+    var calls = inOrder(human, automatic);
+    calls.verify(human).shutdown();
+    calls.verify(automatic).shutdown();
+    calls.verify(human).awaitTermination(5, TimeUnit.SECONDS);
+    calls.verify(automatic).awaitTermination(anyLong(), eq(TimeUnit.NANOSECONDS));
+    calls.verify(human).shutdownNow();
+    calls.verify(automatic).shutdownNow();
   }
 
   @Test
   void shouldRestoreTheShutdownThreadInterruptWhenTheDrainIsInterrupted() throws Exception {
-    var executor = mock(ExecutorService.class);
-    when(executor.awaitTermination(5, TimeUnit.SECONDS)).thenThrow(new InterruptedException());
+    var human = mock(ExecutorService.class);
+    var automatic = mock(ExecutorService.class);
+    when(human.awaitTermination(5, TimeUnit.SECONDS)).thenThrow(new InterruptedException());
     var dispatcher =
-        new ApprovalAuditDispatcher(mock(RecordAuditEventUseCase.class), CLOCK, executor);
+        new ApprovalAuditDispatcher(mock(RecordAuditEventUseCase.class), CLOCK, human, automatic);
     var interrupted = new AtomicBoolean();
 
     var shutdown =
@@ -137,10 +149,12 @@ class ApprovalAuditDispatcherTest {
             });
     assertTrue(shutdown.join(Duration.ofSeconds(5)));
 
-    var calls = inOrder(executor);
-    calls.verify(executor).shutdown();
-    calls.verify(executor).awaitTermination(5, TimeUnit.SECONDS);
-    calls.verify(executor).shutdownNow();
+    var calls = inOrder(human, automatic);
+    calls.verify(human).shutdown();
+    calls.verify(automatic).shutdown();
+    calls.verify(human).awaitTermination(5, TimeUnit.SECONDS);
+    calls.verify(human).shutdownNow();
+    calls.verify(automatic).shutdownNow();
     assertTrue(interrupted.get());
   }
 

@@ -398,10 +398,10 @@ pendientes y arma el mismo plazo que la ruta síncrona. Aprobar, rechazar, vence
 cancelar la espera o fallar al programar el plazo libera su plaza una sola vez. Las decisiones
 inmediatas de saturación no pasan por un planificador de trabajo bloqueante.
 
-El Starter intenta registrar cada decisión asíncrona con la hora de resolución. Hasta 20
-trabajadores procesan los eventos y la cola admite 40 eventos en espera. Si la cola está llena,
-el ejecutor está cerrado o el almacén falla, el Starter registra un aviso y entrega la decisión
-original. Las solicitudes que siguen pendientes o se cancelan sin decisión no ocupan la cola.
+El Starter intenta registrar cada decisión asíncrona con la hora de resolución. Las decisiones
+humanas disponen de 20 trabajadores y 40 plazas en espera. Los rechazos automáticos disponen
+de un trabajador y otras 40 plazas. Si la cola correspondiente está llena, el ejecutor está
+cerrado o el almacén falla, el Starter registra un aviso y entrega la decisión original. Las solicitudes que siguen pendientes o se cancelan sin decisión no ocupan la cola.
 Durante el cierre ordenado, el Starter deja de aceptar eventos y espera hasta cinco segundos a
 que termine la publicación antes de cerrar el almacén. La cola vive en memoria y se pierde si
 el proceso termina antes de vaciarla.

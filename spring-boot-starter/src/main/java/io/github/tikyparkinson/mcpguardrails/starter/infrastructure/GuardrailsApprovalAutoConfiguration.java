@@ -70,7 +70,7 @@ public class GuardrailsApprovalAutoConfiguration {
   @ConditionalOnMissingBean(EscalationResolver.class)
   @ConditionalOnProperty(name = "mcp.guardrails.approval.enabled", matchIfMissing = true)
   ApprovalAuditDispatcher approvalAuditDispatcher(RecordAuditEventUseCase auditBus, Clock clock) {
-    return new ApprovalAuditDispatcher(auditBus, clock, ApprovalAuditDispatcher.newExecutor());
+    return new ApprovalAuditDispatcher(auditBus, clock);
   }
 
   @Bean

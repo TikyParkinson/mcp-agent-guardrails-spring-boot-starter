@@ -1,0 +1,24 @@
+name: Epic
+description: Agrupar un objetivo amplio en funcionalidades pequeñas
+labels: ["type: epic"]
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Contexto
+      description: Describe el objetivo y el problema que resuelve.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Criterios de aceptación
+      description: Indica resultados observables y crea sub-issues para las funcionalidades.
+    validations:
+      required: true
+  - type: checkboxes
+    id: done
+    attributes:
+      label: Definición de hecho
+      options:
+        - label: Las sub-issues están aceptadas y se han revisado las pruebas y la documentación necesarias.

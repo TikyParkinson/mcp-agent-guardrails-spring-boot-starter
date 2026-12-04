@@ -1,0 +1,26 @@
+name: Comprobar automatización del proyecto
+
+on:
+  pull_request:
+    paths:
+      - .github/ISSUE_TEMPLATE/**
+      - .github/PULL_REQUEST_TEMPLATE.md
+      - .github/PROJECT_AUTOMATION.md
+      - .github/scripts/**
+      - .github/workflows/project-*.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Obtener cambios del PR sin secretos
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Comprobar sintaxis YAML
+        run: ruby -e 'require "yaml"; ARGV.each { |path| YAML.load_file(path) }' .github/ISSUE_TEMPLATE/*.yml .github/workflows/project-*.yml
+      - name: Probar sincronización con respuestas sintéticas
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v

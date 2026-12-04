@@ -2,8 +2,8 @@
 
 `EscalationResolver.resolveAsync(context, verdict)` is an additive extension of the existing
 synchronous resolver. The default method returns an empty optional to preserve custom resolvers
-that implement only `resolve`. The async MCP adapter runs that legacy path on Reactor's bounded
-blocking scheduler.
+that implement only `resolve`. The async MCP adapter starts legacy waits on a dedicated executor
+with 20 worker slots per tool and no queue. Saturation rejects the invocation before tool execution.
 
 An asynchronous implementation returns a `PendingDecision<EscalationOutcome>`. Its completion
 stage contains the decision, and its cancellation callback releases any pending admission.

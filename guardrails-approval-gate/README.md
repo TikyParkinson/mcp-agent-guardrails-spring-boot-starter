@@ -127,8 +127,8 @@ Synchronous MCP calls hold their calling thread. Asynchronous MCP calls using th
 are admitted and start the approval deadline when the call subscribes. They await the decision
 without occupying a worker. Cancellation releases the admission. A custom channel implementing
 `AsyncApprovalRequestPort` can offer the same lifecycle. Legacy blocking implementations use
-Reactor's bounded scheduler and retain their existing contract, including their own timeout and
-admission behavior.
+a dedicated executor with 20 workers per tool and no waiting queue. Full capacity rejects the call before
+execution. Cancelling an asynchronous wait releases admission without recording a timeout.
 
 It does not decide who may approve, and it does not verify that the approver is who they claim.
 Both belong to the channel you expose.

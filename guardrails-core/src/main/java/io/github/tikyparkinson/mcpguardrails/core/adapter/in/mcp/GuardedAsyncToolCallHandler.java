@@ -32,8 +32,12 @@ import io.modelcontextprotocol.spec.McpSchema;
 import java.time.Clock;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 /**
@@ -44,6 +48,18 @@ import reactor.core.scheduler.Schedulers;
 public final class GuardedAsyncToolCallHandler
     implements BiFunction<
         McpAsyncServerExchange, McpSchema.CallToolRequest, Mono<McpSchema.CallToolResult>> {
+
+  private static final int MAX_LEGACY_APPROVAL_WAITS = 20;
+  // Direct hand-off lets legacy resolvers start promptly or reject, without an admission queue.
+  private final Scheduler legacyApprovalScheduler =
+      Schedulers.fromExecutorService(
+          new ThreadPoolExecutor(
+              0,
+              MAX_LEGACY_APPROVAL_WAITS,
+              30,
+              TimeUnit.SECONDS,
+              new SynchronousQueue<>(),
+              Thread.ofVirtual().name("mcp-legacy-approval-", 0).factory()));
 
   private final BiFunction<
           McpAsyncServerExchange, McpSchema.CallToolRequest, Mono<McpSchema.CallToolResult>>
@@ -129,7 +145,7 @@ public final class GuardedAsyncToolCallHandler
                         () ->
                             GuardedToolCallHandler.safeResolve(
                                 escalationResolver, context, verdict))
-                    .subscribeOn(Schedulers.boundedElastic()));
+                    .subscribeOn(legacyApprovalScheduler));
   }
 
   private Mono<McpSchema.CallToolResult> guardedDelegate(

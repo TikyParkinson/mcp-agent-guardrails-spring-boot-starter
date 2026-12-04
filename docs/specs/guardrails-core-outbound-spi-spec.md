@@ -312,3 +312,7 @@ Las colecciones JSON anidadas de la vista son copias inmutables que mantienen lo
 Los objetos opacos se representan como valores no inspeccionados y los filtros integrados bloquean
 si no pueden completar el escaneo. La vista no cambia el objeto MCP original ni las colecciones
 enviadas al cliente.
+
+El Starter registra el bloqueo de la proyección como `RESULT_BLOCKED` con el motivo del límite
+y los identificadores de la invocación. Esta protección del adaptador se aplica antes de filtrar
+herramientas concretas cuando hay inspectores activos.

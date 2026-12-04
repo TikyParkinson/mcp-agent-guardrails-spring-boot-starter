@@ -192,7 +192,9 @@ public final class GuardedToolCallHandler
     try {
       projection = toResultProjection(result, invocation);
     } catch (ResultInspectionBudget.ProjectionLimitExceeded _) {
-      return errorResult("Tool result exceeds outbound inspection limits");
+      String reason = "Tool result exceeds outbound inspection limits";
+      resultUseCase.projectionBlocked(invocation, reason);
+      return errorResult(reason);
     }
     return switch (resultUseCase.evaluate(projection.context()).finalDecision()) {
       case PassThrough _ -> result;

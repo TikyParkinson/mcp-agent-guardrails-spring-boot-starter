@@ -33,6 +33,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.PassThrough;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Redact;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultEvaluation;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import java.time.Instant;
@@ -61,6 +62,25 @@ class AuditingEvaluateToolResultTest {
   @Test
   void shouldReportNoInspectionWhenTheAuditedChainIsEmpty() {
     assertTrue(new AuditingEvaluateToolResult(new ResultGuardrailChain(List.of()), bus).isNoOp());
+  }
+
+  @Test
+  void shouldRecordAnOutboundBlockWhenProjectionCannotComplete() {
+    var auditor = new AuditingEvaluateToolResult(new ResultGuardrailChain(List.of()), bus);
+    var invocation =
+        new ToolInvocationContext(
+            CONTEXT.agentId(), CONTEXT.toolName(), CONTEXT.occurredAt(), Map.of(), Map.of());
+
+    auditor.projectionBlocked(invocation, "inspection limit exceeded");
+
+    assertEquals(
+        new NewAuditEvent(
+            "agent-1",
+            "get_api_config",
+            "result-inspection",
+            AuditEventType.RESULT_BLOCKED,
+            "inspection limit exceeded"),
+        bus.events.getFirst());
   }
 
   @Test

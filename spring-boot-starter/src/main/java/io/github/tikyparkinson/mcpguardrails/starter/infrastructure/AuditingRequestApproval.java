@@ -28,10 +28,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executor;
-import java.util.function.UnaryOperator;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import reactor.core.scheduler.Schedulers;
 
 /**
  * Records how an escalation ended: approved, rejected, or expired because nobody answered.
@@ -64,7 +65,16 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
 
   public AuditingRequestApproval(
       RequestApprovalUseCase delegate, RecordAuditEventUseCase auditBus) {
-    this(delegate, auditBus, Schedulers.boundedElastic()::schedule);
+    this(
+        delegate,
+        auditBus,
+        new ThreadPoolExecutor(
+            0,
+            20,
+            30,
+            TimeUnit.SECONDS,
+            new SynchronousQueue<>(),
+            Thread.ofVirtual().name("mcp-approval-audit-", 0).factory()));
   }
 
   AuditingRequestApproval(
@@ -103,30 +113,18 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
 
   private PendingDecision<ApprovalDecision> auditDecision(
       PendingDecision<ApprovalDecision> pending, String agentId, String toolName) {
-    UnaryOperator<ApprovalDecision> recordDecision =
-        decision -> {
-          publish(agentId, toolName, decision);
-          return decision;
-        };
     var result = pending.result().toCompletableFuture();
-    // An immediate refusal has no wait to isolate. Pending results may complete on the timeout
-    // thread. Keep a custom blocking audit bus off that thread and keep audit failures best-effort.
-    var audited =
-        result.isDone()
-            ? result.thenApply(recordDecision)
-            : result
-                .thenApplyAsync(recordDecision, completionExecutor)
-                .exceptionallyCompose(
-                    error -> {
-                      if (!result.isCompletedExceptionally()) {
-                        LOG.warn(
-                            "could not schedule the audit of an escalation for tool '{}'",
-                            toolName,
-                            error);
-                      }
-                      return result;
-                    });
-    return new PendingDecision<>(audited, pending.onCancel());
+    result
+        .thenAcceptAsync(decision -> publish(agentId, toolName, decision), completionExecutor)
+        .exceptionally(
+            error -> {
+              if (!result.isCompletedExceptionally()) {
+                LOG.warn(
+                    "could not schedule the audit of an escalation for tool '{}'", toolName, error);
+              }
+              return null;
+            });
+    return pending;
   }
 
   private void publish(String agentId, String toolName, ApprovalDecision decision) {

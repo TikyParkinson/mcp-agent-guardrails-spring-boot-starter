@@ -42,10 +42,13 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -191,7 +194,8 @@ class AuditingRequestApprovalTest {
     var channel = new InMemoryApprovalRequestAdapter(2, 1);
     var service =
         new RequestApprovalService(channel, new ApprovalPolicy(Duration.ofSeconds(5), 2, 1, false));
-    var gate = new ApprovalGate(new AuditingRequestApproval(service, bus));
+    var auditTasks = new ArrayDeque<Runnable>();
+    var gate = new ApprovalGate(new AuditingRequestApproval(service, bus, auditTasks::add));
     var invocation =
         new ToolInvocationContext(
             new AgentId("reviewer"), new ToolName("publish"), WHEN, Map.of(), Map.of());
@@ -213,14 +217,20 @@ class AuditingRequestApprovalTest {
     assertEquals(
         new ApprovedExecution("approver"),
         pending.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+    assertTrue(bus.events.isEmpty());
+    while (!auditTasks.isEmpty()) {
+      auditTasks.removeFirst().run();
+    }
     assertTrue(
         bus.events.stream().anyMatch(event -> event.detail().equals("approved by approver")));
 
     var cancelled = gate.resolveAsync(invocation, verdict).orElseThrow();
     cancelled.onCancel().run();
-    assertInstanceOf(
-        RejectedExecution.class, cancelled.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+    var outcome = cancelled.result().toCompletableFuture();
+    var failure = assertThrows(CompletionException.class, outcome::join);
+    assertInstanceOf(CancellationException.class, failure.getCause());
     assertTrue(service.pendingApprovals().isEmpty());
+    assertTrue(auditTasks.isEmpty());
   }
 
   @Test

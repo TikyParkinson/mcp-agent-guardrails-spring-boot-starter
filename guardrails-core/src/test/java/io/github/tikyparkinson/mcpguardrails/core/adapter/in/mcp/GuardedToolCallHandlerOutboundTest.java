@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -635,6 +637,14 @@ class GuardedToolCallHandlerOutboundTest {
   }
 
   @Test
+  void shouldBlockAnOversizedResultWithTheDefaultProjectionObserver() {
+    var original = McpSchema.CallToolResult.builder().addTextContent("a".repeat(1_048_577)).build();
+    var handler = handler((serverExchange, request) -> original, deciding(new PassThrough()));
+
+    assertTrue(handler.apply(exchange, REQUEST).isError());
+  }
+
+  @Test
   void shouldReturnAnErrorWhenAnInspectionBudgetIsExceeded() {
     List<McpSchema.Content> tooMany = Collections.nCopies(10_001, new McpSchema.TextContent("a"));
     Object deep = "leaf";
@@ -654,6 +664,8 @@ class GuardedToolCallHandlerOutboundTest {
       assertTrue(outcome.isError());
       assertEquals("Tool result exceeds outbound inspection limits", textAt(outcome, 0));
       verify(inspect).isNoOp();
+      verify(inspect)
+          .projectionBlocked(any(), eq("Tool result exceeds outbound inspection limits"));
       verifyNoMoreInteractions(inspect);
     }
   }

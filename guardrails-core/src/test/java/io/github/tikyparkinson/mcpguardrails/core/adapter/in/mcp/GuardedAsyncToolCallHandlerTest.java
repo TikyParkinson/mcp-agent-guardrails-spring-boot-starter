@@ -48,10 +48,13 @@ import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -216,6 +219,45 @@ class GuardedAsyncToolCallHandlerTest {
       assertEquals("approved", firstText(result));
     } finally {
       transportScheduler.dispose();
+    }
+  }
+
+  @Test
+  void shouldRejectWhenLegacyApprovalWorkersAreBusy() throws Exception {
+    int workerLimit = 20;
+    var entered = new CountDownLatch(workerLimit);
+    var finish = new CountDownLatch(1);
+    var handler =
+        new GuardedAsyncToolCallHandler(
+            (ex, req) -> Mono.just(okResult("should not run")),
+            ctx -> new ChainVerdict(new Escalate("review"), List.of()),
+            PASS_THROUGH,
+            AgentIdResolver.clientInfoName(),
+            FIXED_CLOCK,
+            (ctx, verdict) -> {
+              entered.countDown();
+              try {
+                finish.await(10, TimeUnit.SECONDS);
+              } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+              }
+              return new RejectedExecution("test decision");
+            });
+    var request = new McpSchema.CallToolRequest("send", Map.of());
+    var pending = new ArrayList<CompletableFuture<McpSchema.CallToolResult>>();
+    try {
+      for (int worker = 0; worker < workerLimit; worker++) {
+        pending.add(handler.apply(null, request).toFuture());
+      }
+      assertTrue(entered.await(5, TimeUnit.SECONDS));
+      var rejected = handler.apply(null, request).block(java.time.Duration.ofSeconds(2));
+      assertTrue(rejected.isError());
+      assertTrue(firstText(rejected).contains("Tool call not approved"));
+    } finally {
+      finish.countDown();
+      for (var call : pending) {
+        call.get(5, TimeUnit.SECONDS);
+      }
     }
   }
 

@@ -398,8 +398,6 @@ pendientes y arma el mismo plazo que la ruta síncrona. Aprobar, rechazar, vence
 cancelar la espera o fallar al programar el plazo libera su plaza una sola vez. Las decisiones
 inmediatas de saturación no pasan por un planificador de trabajo bloqueante.
 
-El adaptador del Starter transmite esta capacidad a través de la auditoría. Publica rechazos ya
-disponibles igual que la auditoría síncrona y usa el planificador acotado de Reactor para las
-decisiones de esperas pendientes, incluida la expiración. Si falla la auditoría o no puede
-programarse, la decisión original sigue vigente. Los puertos personalizados que solo exponen la
-espera bloqueante conservan esa ruta.
+El Starter programa la auditoría asíncrona en un ejecutor dedicado con 20 plazas y sin cola.
+Un sumidero lento o un fallo de programación no retrasa la entrega de la decisión. Una espera cancelada no se registra como un
+vencimiento. Cada herramienta con un puerto personalizado bloqueante usa un ejecutor de 20 plazas sin cola. Al agotarse las plazas, la invocación se rechaza.

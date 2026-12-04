@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -137,6 +138,9 @@ public final class InMemoryApprovalRequestAdapter implements AsyncApprovalReques
               .handle(
                   (value, error) -> {
                     release(id);
+                    if (error instanceof CancellationException cancelled) {
+                      throw cancelled;
+                    }
                     return Optional.ofNullable(value);
                   }),
           () -> decision.cancel(false));

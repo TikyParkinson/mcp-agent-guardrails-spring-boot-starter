@@ -23,6 +23,10 @@ import java.util.Optional;
 
 /** Approval channel that can await an already submitted request without occupying a thread. */
 public interface AsyncApprovalRequestPort extends ApprovalRequestPort {
-  /** Starts the deadline immediately and releases the admission on completion or cancellation. */
+  /**
+   * Starts the deadline immediately and releases the admission when the wait ends. A cancelled wait
+   * completes with a {@link java.util.concurrent.CancellationException}. An empty result represents
+   * a wait that ended without a decision.
+   */
   PendingDecision<Optional<ApprovalDecision>> awaitDecisionAsync(ApprovalId id, Duration timeout);
 }

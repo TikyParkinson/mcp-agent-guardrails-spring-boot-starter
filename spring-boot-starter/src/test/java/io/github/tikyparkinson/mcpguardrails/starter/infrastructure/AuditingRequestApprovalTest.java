@@ -21,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import io.github.tikyparkinson.mcpguardrails.approval.adapter.in.escalation.ApprovalGate;
 import io.github.tikyparkinson.mcpguardrails.approval.adapter.out.channel.InMemoryApprovalRequestAdapter;
@@ -40,6 +42,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ApprovedExecution;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
+import io.github.tikyparkinson.mcpguardrails.core.domain.PendingDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Redact;
 import io.github.tikyparkinson.mcpguardrails.core.domain.RejectedExecution;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
@@ -55,6 +58,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -63,6 +67,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 
@@ -73,6 +78,7 @@ import reactor.core.publisher.Mono;
 class AuditingRequestApprovalTest {
 
   private static final Instant WHEN = Instant.parse("2026-07-27T10:00:00Z");
+  private static final Clock RESOLUTION_CLOCK = Clock.fixed(WHEN.plusSeconds(5), ZoneOffset.UTC);
   private static final String SECRET = "AKIAIOSFODNN7EXAMPLE";
 
   private final RecordingBus bus = new RecordingBus();
@@ -208,7 +214,9 @@ class AuditingRequestApprovalTest {
     var service =
         new RequestApprovalService(channel, new ApprovalPolicy(Duration.ofSeconds(5), 2, 1, false));
     var auditTasks = new ArrayDeque<Runnable>();
-    var gate = new ApprovalGate(new AuditingRequestApproval(service, bus, auditTasks::add, 2));
+    var gate =
+        new ApprovalGate(
+            new AuditingRequestApproval(service, bus, auditTasks::add, RESOLUTION_CLOCK));
     var invocation =
         new ToolInvocationContext(
             new AgentId("reviewer"), new ToolName("publish"), WHEN, Map.of(), Map.of());
@@ -247,10 +255,11 @@ class AuditingRequestApprovalTest {
   }
 
   @Test
-  void shouldFailClosedAndReleaseCapacityWhenAuditSchedulingFails() throws Exception {
-    var channel = new InMemoryApprovalRequestAdapter(1, 1);
+  void shouldHonorTheDecisionWhenTheAuditExecutorRejectsTheEvent() {
     var service =
-        new RequestApprovalService(channel, new ApprovalPolicy(Duration.ofSeconds(5), 1, 1, false));
+        new RequestApprovalService(
+            new InMemoryApprovalRequestAdapter(1, 1),
+            new ApprovalPolicy(Duration.ofSeconds(5), 1, 1, false));
     var decorator =
         new AuditingRequestApproval(
             service,
@@ -258,49 +267,67 @@ class AuditingRequestApprovalTest {
             task -> {
               throw new RejectedExecutionException("test executor closed");
             },
-            1);
+            RESOLUTION_CLOCK);
     var pending =
         decorator.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
     var decision = new Approved("approver");
     assertTrue(service.resolve(service.pendingApprovals().getFirst().id(), decision));
-    var rejected =
-        assertInstanceOf(
-            Rejected.class, pending.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
-    assertEquals("approval audit is unavailable", rejected.reason());
+    assertSame(decision, pending.result().toCompletableFuture().join());
     assertTrue(bus.events.isEmpty());
-    var next =
-        decorator.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
-    assertEquals(1, service.pendingApprovals().size());
-    next.onCancel().run();
   }
 
   @Test
-  void shouldKeepAnAdmittedAuditInTheQueueUntilItIsPublished() {
+  void shouldHonorTheDecisionWhenTheAsyncAuditSinkFails() {
     var service =
         new RequestApprovalService(
-            new InMemoryApprovalRequestAdapter(2, 1),
-            new ApprovalPolicy(Duration.ofSeconds(5), 2, 1, false));
+            new InMemoryApprovalRequestAdapter(1, 1),
+            new ApprovalPolicy(Duration.ofSeconds(5), 1, 1, false));
+    RecordAuditEventUseCase broken =
+        event -> {
+          throw new IllegalStateException("test sink unavailable");
+        };
+    var decorator = new AuditingRequestApproval(service, broken, Runnable::run, RESOLUTION_CLOCK);
+    var pending =
+        decorator.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
+    var decision = new Approved("approver");
+    assertTrue(service.resolve(service.pendingApprovals().getFirst().id(), decision));
+    assertSame(decision, pending.result().toCompletableFuture().join());
+  }
+
+  @Test
+  void shouldLeaveApprovalAdmissionToTheDelegateWhileAuditWorkIsQueued() {
+    int maxPending = 64;
+    var service =
+        new RequestApprovalService(
+            new InMemoryApprovalRequestAdapter(maxPending, maxPending),
+            new ApprovalPolicy(Duration.ofMinutes(1), maxPending, maxPending, false));
     var auditTasks = new ArrayDeque<Runnable>();
-    var auditor = new AuditingRequestApproval(service, bus, auditTasks::add, 1);
+    var auditor = new AuditingRequestApproval(service, bus, auditTasks::add, RESOLUTION_CLOCK);
 
-    var first = auditor.requestApprovalAsync("one", "tool", Map.of(), "review", WHEN).orElseThrow();
-    assertTrue(
-        service.resolve(service.pendingApprovals().getFirst().id(), new Approved("reviewer")));
-    assertEquals(new Approved("reviewer"), first.result().toCompletableFuture().join());
+    var first =
+        auditor.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
+    var decision = new Approved("reviewer");
+    assertTrue(service.resolve(service.pendingApprovals().getFirst().id(), decision));
+    assertSame(decision, first.result().toCompletableFuture().join());
     assertEquals(1, auditTasks.size());
-    assertTrue(bus.events.isEmpty());
 
-    var full = auditor.requestApprovalAsync("two", "tool", Map.of(), "review", WHEN).orElseThrow();
-    var refusal = assertInstanceOf(Rejected.class, full.result().toCompletableFuture().join());
-    assertEquals("approval audit capacity is full", refusal.reason());
-    assertTrue(service.pendingApprovals().isEmpty());
-
+    var unresolved = new ArrayList<PendingDecision<ApprovalDecision>>();
+    try {
+      for (int index = 0; index < maxPending; index++) {
+        unresolved.add(
+            auditor.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow());
+      }
+      assertEquals(maxPending, service.pendingApprovals().size());
+      assertEquals(1, auditTasks.size());
+      assertTrue(bus.events.isEmpty());
+    } finally {
+      unresolved.forEach(pending -> pending.onCancel().run());
+    }
+    assertEquals(1, auditTasks.size());
     auditTasks.removeFirst().run();
-    assertEquals(
-        List.of("approved by reviewer"), bus.events.stream().map(NewAuditEvent::detail).toList());
-    var next = auditor.requestApprovalAsync("two", "tool", Map.of(), "review", WHEN).orElseThrow();
-    assertEquals(1, service.pendingApprovals().size());
-    next.onCancel().run();
+    assertEquals(1, bus.events.size());
+    assertEquals("approved by reviewer", bus.events.getFirst().detail());
+    assertEquals(List.of(RESOLUTION_CLOCK.instant()), bus.resolvedTimes);
   }
 
   @Test
@@ -310,7 +337,9 @@ class AuditingRequestApprovalTest {
             new InMemoryApprovalRequestAdapter(1, 1),
             new ApprovalPolicy(Duration.ofSeconds(5), 1, 1, false));
     var auditTasks = new LinkedBlockingQueue<Runnable>();
-    var gate = new ApprovalGate(new AuditingRequestApproval(service, bus, auditTasks::add, 1));
+    var gate =
+        new ApprovalGate(
+            new AuditingRequestApproval(service, bus, auditTasks::add, RESOLUTION_CLOCK));
     var toolThread = new CompletableFuture<Thread>();
     var allowToolToReturn = new CompletableFuture<Void>();
     var tool =
@@ -363,27 +392,41 @@ class AuditingRequestApprovalTest {
   }
 
   @Test
-  void shouldReleaseReservationsForUnsupportedOrFailingAsyncDelegates() {
-    var fallbackAuditor =
-        new AuditingRequestApproval(
-            (agent, tool, args, reason, date) -> new Approved("reviewer"), bus, Runnable::run, 1);
-    assertTrue(
-        fallbackAuditor.requestApprovalAsync("one", "tool", Map.of(), "review", WHEN).isEmpty());
-    assertTrue(
-        fallbackAuditor.requestApprovalAsync("one", "tool", Map.of(), "review", WHEN).isEmpty());
+  void shouldForwardCancellationWhenTheDelegateLeavesTheDecisionIncomplete() {
+    var delegate = mock(RequestApprovalUseCase.class);
+    var unresolvedDecision = new CompletableFuture<ApprovalDecision>();
+    var lateDecision = new CompletableFuture<ApprovalDecision>();
+    var cancellations = new AtomicInteger();
+    when(delegate.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN))
+        .thenReturn(
+            Optional.of(new PendingDecision<>(unresolvedDecision, cancellations::incrementAndGet)))
+        .thenReturn(
+            Optional.of(new PendingDecision<>(lateDecision, cancellations::incrementAndGet)));
+    var tasks = new ArrayDeque<Runnable>();
+    var auditor = new AuditingRequestApproval(delegate, bus, tasks::add, RESOLUTION_CLOCK);
 
-    var service =
-        new RequestApprovalService(
-            new InMemoryApprovalRequestAdapter(1, 1),
-            new ApprovalPolicy(Duration.ofSeconds(5), 1, 1, false));
-    var auditor = new AuditingRequestApproval(service, bus, Runnable::run, 1);
-    Map<String, Object> args = Map.of();
-    assertThrows(
-        NullPointerException.class,
-        () -> auditor.requestApprovalAsync(null, "tool", args, "review", WHEN));
-    var valid = auditor.requestApprovalAsync("one", "tool", args, "review", WHEN).orElseThrow();
-    assertEquals(1, service.pendingApprovals().size());
-    valid.onCancel().run();
+    var first =
+        auditor.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
+    var second =
+        auditor.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
+    first.onCancel().run();
+    second.onCancel().run();
+    assertTrue(second.result().toCompletableFuture().cancel(false));
+    assertEquals(2, cancellations.get());
+    assertTrue(tasks.isEmpty());
+
+    var decision = new Approved("reviewer");
+    lateDecision.complete(decision);
+    assertEquals(1, tasks.size());
+    tasks.removeFirst().run();
+    assertEquals(1, bus.events.size());
+  }
+
+  @Test
+  void shouldLeaveTheLegacyApprovalFallbackAvailableWhenTheDelegateLacksAsyncSupport() {
+    RequestApprovalUseCase delegate = (agent, tool, args, reason, date) -> new Approved("reviewer");
+    var auditor = new AuditingRequestApproval(delegate, bus, Runnable::run, RESOLUTION_CLOCK);
+    assertTrue(auditor.requestApprovalAsync("one", "tool", Map.of(), "review", WHEN).isEmpty());
   }
 
   private void resolveWith(ApprovalDecision decision) {
@@ -394,6 +437,13 @@ class AuditingRequestApprovalTest {
   /** Captures drafts so a test can assert on what would have been persisted. */
   private static final class RecordingBus implements RecordAuditEventUseCase {
     private final List<NewAuditEvent> events = new ArrayList<>();
+    private final List<Instant> resolvedTimes = new ArrayList<>();
+
+    @Override
+    public AuditEvent publishAt(NewAuditEvent draft, Instant resolvedAt) {
+      resolvedTimes.add(resolvedAt);
+      return publish(draft);
+    }
 
     @Override
     public AuditEvent publish(NewAuditEvent draft) {

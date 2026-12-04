@@ -20,6 +20,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.Block;
 import io.github.tikyparkinson.mcpguardrails.core.domain.PassThrough;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Redact;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultDecision;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.application.port.in.ScanToolResultUseCase;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.InjectionSeverity;
@@ -71,9 +72,14 @@ public final class InjectionResultGuardrail implements ResultGuardrail {
   }
 
   @Override
+  public boolean appliesTo(ToolName toolName) {
+    return monitoredTools.isEmpty() || monitoredTools.contains(toolName.value());
+  }
+
+  @Override
   public ResultDecision inspect(ToolResultContext context) {
     Objects.requireNonNull(context, "context");
-    if (!monitoredTools.isEmpty() && !monitoredTools.contains(context.toolName().value())) {
+    if (!appliesTo(context.toolName())) {
       return new PassThrough();
     }
     ResultScanResult outcome = scanResult.scan(context.textContents(), context.structuredContent());

@@ -43,6 +43,16 @@ class InMemoryAuditLogStoreAdapterTest {
   }
 
   @Test
+  void shouldOrderByOccurrenceWhenAnEarlierEventArrivesLate() {
+    InMemoryAuditLogStoreAdapter store = new InMemoryAuditLogStoreAdapter(10);
+    store.append(event(2));
+    store.append(event(3));
+    store.append(event(1));
+
+    assertEquals(List.of(event(3), event(2)), store.findRecent(2));
+  }
+
+  @Test
   void shouldEvictOldestWhenCapacityExceeded() {
     // given
     InMemoryAuditLogStoreAdapter store = new InMemoryAuditLogStoreAdapter(2);

@@ -67,11 +67,13 @@ positions and preserves the other fields of the outgoing result.
 
 Inspection uses an adapter-wide work budget of 10,000 nodes, 64 levels and 1,048,576 UTF-16 code
 units. The budget counts work across the result, including structured values, descriptors and each
-Base64 input considered for decoding. If projection exceeds a limit or a map key is not a JSON
-field name, the handler returns an MCP tool error. Nested JSON maps and lists in the inspection
-view are immutable copies. The built-in guards block incomplete inspection, including unsupported
-structured values and text blobs that cannot be decoded within the per-blob limit. Binary image
-and audio payloads remain outside text inspection.
+Base64 input considered for decoding. When projection cannot complete, the handler returns an
+MCP tool error if any guardrail applies to the tool. A scoped guardrail can override
+`ResultGuardrail.appliesTo(ToolName)` to declare tools it always passes through. If all guardrails
+exclude the tool, the handler returns its original result. Nested JSON maps and lists in the
+inspection view are immutable copies. The built-in guards block incomplete inspection, including
+unsupported structured values and text blobs that cannot be decoded within the per-blob limit.
+Binary image and audio payloads remain outside text inspection.
 
 ## Agent identity
 

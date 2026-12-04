@@ -19,8 +19,8 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
- * Draft of an audit event as provided by the caller; {@code eventId} and {@code occurredAt} are
- * assigned by the use case when the event is recorded.
+ * Draft of an audit event as provided by the caller. The use case assigns the event ID and records
+ * the time of occurrence.
  *
  * <p>Every text field is stripped of control characters before it is stored. Agents choose the
  * names of their own arguments and, with the default resolver, their own identifier, and those

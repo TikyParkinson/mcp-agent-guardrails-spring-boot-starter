@@ -22,6 +22,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import io.github.tikyparkinson.mcpguardrails.audit.application.port.in.RecordAuditEventUseCase;
 import io.github.tikyparkinson.mcpguardrails.audit.application.port.out.AuditLogStorePort;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEvent;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEventType;
@@ -54,6 +55,30 @@ class RecordAuditEventServiceTest {
             FIXED_ID, "agent-1", "search", FIXED_NOW, "audit", AuditEventType.TOOL_INVOKED, "");
     assertEquals(expected, recorded);
     verify(store).append(expected);
+  }
+
+  @Test
+  void shouldKeepTheOccurrenceTimeWhenPublicationIsDelayed() {
+    Instant occurredAt = FIXED_NOW.minusSeconds(30);
+    var draft =
+        new NewAuditEvent(
+            "agent-1", "search", "approval-gate", AuditEventType.APPROVAL_RESOLVED, "approved");
+
+    AuditEvent recorded = service.publishAt(draft, occurredAt);
+
+    assertEquals(occurredAt, recorded.occurredAt());
+    verify(store).append(recorded);
+  }
+
+  @Test
+  void shouldUseExistingPublicationWhenThePublisherDoesNotAcceptOccurrenceTime() {
+    RecordAuditEventUseCase publisher = service::publish;
+    Instant occurredAt = FIXED_NOW.minusSeconds(30);
+
+    AuditEvent recorded = publisher.publishAt(DRAFT, occurredAt);
+
+    assertEquals(FIXED_NOW, recorded.occurredAt());
+    verify(store).append(recorded);
   }
 
   @Test

@@ -32,8 +32,10 @@ import java.util.Optional;
  * combiner keeps the first {@code Escalate} it finds, so no guardrail running afterwards could turn
  * an approval into {@code Allow} even if it wanted to.
  *
- * <p>Called synchronously on the MCP call thread: an implementation that waits for a human holds
- * that thread meanwhile, and it is the implementation's job to bound how long.
+ * <p>The synchronous MCP adapter calls {@link #resolve} on the call thread. The asynchronous
+ * adapter calls it on a dedicated worker when {@link #resolveAsync} returns empty. Implementations
+ * must bound a blocking wait and take caller identity from the supplied invocation context, since
+ * thread-local state may differ on the worker.
  */
 public interface EscalationResolver {
 

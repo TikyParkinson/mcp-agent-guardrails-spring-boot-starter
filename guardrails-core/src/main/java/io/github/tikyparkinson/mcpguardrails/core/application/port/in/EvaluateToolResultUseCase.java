@@ -17,6 +17,7 @@ package io.github.tikyparkinson.mcpguardrails.core.application.port.in;
 
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 
 /** Inbound port used by the MCP adapter to evaluate a tool result through the outbound chain. */
@@ -27,6 +28,11 @@ public interface EvaluateToolResultUseCase {
 
   /** Observes a block before projection, without access to the rejected result. */
   default void projectionBlocked(ToolInvocationContext invocation, String reason) {}
+
+  /** True only when the tool is excluded from all outbound inspection. */
+  default boolean canPassUnprojected(ToolName toolName) {
+    return false;
+  }
 
   /** True when the result can pass through without constructing an inspection context. */
   default boolean isNoOp() {

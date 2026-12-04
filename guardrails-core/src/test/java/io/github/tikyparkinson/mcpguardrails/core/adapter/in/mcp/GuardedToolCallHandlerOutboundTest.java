@@ -28,6 +28,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolInvocationUseCase;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolResultUseCase;
@@ -41,6 +42,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.PassThrough;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Redact;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -645,6 +647,20 @@ class GuardedToolCallHandlerOutboundTest {
   }
 
   @Test
+  void shouldReturnAnOversizedResultWhenTheEvaluatorExcludesTheTool() {
+    var original = McpSchema.CallToolResult.builder().addTextContent("a".repeat(1_048_577)).build();
+    var inspect = mock(EvaluateToolResultUseCase.class);
+    var toolName = new ToolName(REQUEST.name());
+    when(inspect.canPassUnprojected(toolName)).thenReturn(true);
+    var handler = handler((serverExchange, request) -> original, inspect);
+
+    assertSame(original, handler.apply(exchange, REQUEST));
+    verify(inspect).isNoOp();
+    verify(inspect).canPassUnprojected(toolName);
+    verifyNoMoreInteractions(inspect);
+  }
+
+  @Test
   void shouldReturnAnErrorWhenAnInspectionBudgetIsExceeded() {
     List<McpSchema.Content> tooMany = Collections.nCopies(10_001, new McpSchema.TextContent("a"));
     Object deep = "leaf";
@@ -664,6 +680,7 @@ class GuardedToolCallHandlerOutboundTest {
       assertTrue(outcome.isError());
       assertEquals("Tool result exceeds outbound inspection limits", textAt(outcome, 0));
       verify(inspect).isNoOp();
+      verify(inspect).canPassUnprojected(new ToolName(REQUEST.name()));
       verify(inspect)
           .projectionBlocked(any(), eq("Tool result exceeds outbound inspection limits"));
       verifyNoMoreInteractions(inspect);

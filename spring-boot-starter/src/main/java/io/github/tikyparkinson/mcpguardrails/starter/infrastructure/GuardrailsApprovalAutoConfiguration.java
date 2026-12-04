@@ -24,8 +24,10 @@ import io.github.tikyparkinson.mcpguardrails.approval.application.usecase.Reques
 import io.github.tikyparkinson.mcpguardrails.approval.infrastructure.GuardrailsApprovalProperties;
 import io.github.tikyparkinson.mcpguardrails.audit.application.port.in.RecordAuditEventUseCase;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.out.EscalationResolver;
+import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -43,7 +45,8 @@ import org.springframework.context.annotation.Bean;
  * can inject it into their own controller — and that endpoint decides who may release a blocked
  * invocation, so it needs protecting like one.
  */
-@AutoConfiguration(after = GuardrailsCoreAutoConfiguration.class)
+@AutoConfiguration(
+    after = {GuardrailsCoreAutoConfiguration.class, GuardrailsAuditAutoConfiguration.class})
 @ConditionalOnProperty(name = "mcp.guardrails.enabled", matchIfMissing = true)
 @EnableConfigurationProperties(GuardrailsApprovalProperties.class)
 public class GuardrailsApprovalAutoConfiguration {
@@ -63,14 +66,22 @@ public class GuardrailsApprovalAutoConfiguration {
   }
 
   @Bean
+  @ConditionalOnBean(RecordAuditEventUseCase.class)
+  @ConditionalOnMissingBean(EscalationResolver.class)
+  @ConditionalOnProperty(name = "mcp.guardrails.approval.enabled", matchIfMissing = true)
+  ApprovalAuditDispatcher approvalAuditDispatcher(RecordAuditEventUseCase auditBus, Clock clock) {
+    return new ApprovalAuditDispatcher(auditBus, clock, ApprovalAuditDispatcher.newExecutor());
+  }
+
+  @Bean
   @ConditionalOnMissingBean
   @ConditionalOnProperty(name = "mcp.guardrails.approval.enabled", matchIfMissing = true)
   public EscalationResolver approvalGate(
-      RequestApprovalUseCase useCase, ObjectProvider<RecordAuditEventUseCase> auditBus) {
-    RecordAuditEventUseCase bus = auditBus.getIfAvailable();
+      RequestApprovalUseCase useCase, ObjectProvider<ApprovalAuditDispatcher> auditDispatcher) {
+    ApprovalAuditDispatcher dispatcher = auditDispatcher.getIfAvailable();
     // Decorated here rather than by replacing the RequestApprovalUseCase bean: the same instance is
     // also published as ResolveApprovalUseCase for the operator's controller, and swapping the bean
     // would take that second type out of the context.
-    return new ApprovalGate(bus == null ? useCase : new AuditingRequestApproval(useCase, bus));
+    return new ApprovalGate(dispatcher == null ? useCase : dispatcher.decorate(useCase));
   }
 }

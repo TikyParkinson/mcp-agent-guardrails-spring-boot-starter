@@ -18,15 +18,15 @@ package io.github.tikyparkinson.mcpguardrails.audit.adapter.out.persistence;
 import io.github.tikyparkinson.mcpguardrails.audit.application.port.out.AuditLogStorePort;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEvent;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * Default in-memory audit log store: a bounded, thread-safe buffer that evicts the oldest event
- * once {@code maxEvents} is exceeded. Intended for development and as the zero-configuration
- * default; replace it by exposing your own {@link AuditLogStorePort} bean.
+ * Default in-memory audit log store: a bounded, thread-safe buffer that evicts the earliest
+ * appended event once {@code maxEvents} is exceeded. Intended for development and as the
+ * zero-configuration default; replace it by exposing your own {@link AuditLogStorePort} bean.
  */
 public final class InMemoryAuditLogStoreAdapter implements AuditLogStorePort {
 
@@ -50,14 +50,16 @@ public final class InMemoryAuditLogStoreAdapter implements AuditLogStorePort {
   }
 
   @Override
-  public synchronized List<AuditEvent> findRecent(int limit) {
+  public List<AuditEvent> findRecent(int limit) {
     requirePositive(limit);
-    List<AuditEvent> recent = new ArrayList<>(Math.min(limit, events.size()));
-    var it = events.descendingIterator();
-    while (it.hasNext() && recent.size() < limit) {
-      recent.add(it.next());
+    List<AuditEvent> snapshot;
+    synchronized (this) {
+      snapshot = List.copyOf(events.reversed());
     }
-    return List.copyOf(recent);
+    return snapshot.stream()
+        .sorted(Comparator.comparing(AuditEvent::occurredAt).reversed())
+        .limit(limit)
+        .toList();
   }
 
   private static void requirePositive(int limit) {

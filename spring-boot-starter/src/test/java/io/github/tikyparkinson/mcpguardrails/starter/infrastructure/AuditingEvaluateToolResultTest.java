@@ -20,15 +20,22 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import io.github.tikyparkinson.mcpguardrails.audit.application.port.in.RecordAuditEventUseCase;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEvent;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEventType;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.NewAuditEvent;
+import io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp.AgentIdResolver;
+import io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp.GuardrailToolDecorator;
+import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolInvocationUseCase;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolResultUseCase;
 import io.github.tikyparkinson.mcpguardrails.core.application.usecase.ResultGuardrailChain;
 import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
+import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Block;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.PassThrough;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Redact;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultEvaluation;
@@ -36,12 +43,25 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
+import io.github.tikyparkinson.mcpguardrails.injectionguard.adapter.in.chain.InjectionResultGuardrail;
+import io.github.tikyparkinson.mcpguardrails.injectionguard.adapter.in.chain.ResultInjectionAction;
+import io.github.tikyparkinson.mcpguardrails.injectionguard.application.port.in.ScanToolResultUseCase;
+import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.InjectionSeverity;
+import io.modelcontextprotocol.server.McpServerFeatures;
+import io.modelcontextprotocol.spec.McpSchema;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import reactor.core.publisher.Mono;
 
 /** The outbound half: a redaction must leave the same kind of trace as a denial. */
 class AuditingEvaluateToolResultTest {
@@ -81,6 +101,61 @@ class AuditingEvaluateToolResultTest {
             AuditEventType.RESULT_BLOCKED,
             "inspection limit exceeded"),
         bus.events.getFirst());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void shouldPassAnUnprojectableResultWhenItsToolIsExcluded(boolean async) {
+    var scanner = mock(ScanToolResultUseCase.class);
+    String monitoredTool = "fetch_page";
+    String excludedTool = "internal_calc";
+    var guard =
+        new InjectionResultGuardrail(
+            scanner,
+            ResultInjectionAction.BLOCK,
+            InjectionSeverity.MALICIOUS,
+            Set.of(monitoredTool));
+    var auditor = new AuditingEvaluateToolResult(new ResultGuardrailChain(List.of(guard)), bus);
+    var largeResult =
+        McpSchema.CallToolResult.builder().addTextContent("a".repeat(1_048_577)).build();
+    var smallResult = McpSchema.CallToolResult.builder().addTextContent("ordinary result").build();
+
+    assertSame(largeResult, invoke(excludedTool, largeResult, auditor, async));
+    assertTrue(bus.events.isEmpty());
+    assertTrue(invoke(monitoredTool, largeResult, auditor, async).isError());
+    assertSame(smallResult, invoke(excludedTool, smallResult, auditor, async));
+
+    assertEquals(
+        List.of(AuditEventType.RESULT_BLOCKED, AuditEventType.RESULT_PASS_THROUGH),
+        bus.events.stream().map(NewAuditEvent::type).toList());
+    verifyNoInteractions(scanner);
+  }
+
+  private static McpSchema.CallToolResult invoke(
+      String toolName,
+      McpSchema.CallToolResult result,
+      EvaluateToolResultUseCase auditor,
+      boolean async) {
+    var tool = McpSchema.Tool.builder(toolName).build();
+    var request = new McpSchema.CallToolRequest(toolName, Map.of());
+    var clock = Clock.fixed(CONTEXT.occurredAt(), ZoneOffset.UTC);
+    EvaluateToolInvocationUseCase inbound = context -> new ChainVerdict(new Allow(), List.of());
+    AgentIdResolver resolver = exchange -> CONTEXT.agentId();
+    if (async) {
+      var spec =
+          McpServerFeatures.AsyncToolSpecification.builder()
+              .tool(tool)
+              .callHandler((exchange, call) -> Mono.just(result))
+              .build();
+      return GuardrailToolDecorator.decorateAsync(spec, inbound, auditor, resolver, clock, null)
+          .callHandler()
+          .apply(null, request)
+          .block(Duration.ofSeconds(2));
+    }
+    var spec = new McpServerFeatures.SyncToolSpecification(tool, (exchange, call) -> result);
+    return GuardrailToolDecorator.decorate(spec, inbound, auditor, resolver, clock)
+        .callHandler()
+        .apply(null, request);
   }
 
   @Test

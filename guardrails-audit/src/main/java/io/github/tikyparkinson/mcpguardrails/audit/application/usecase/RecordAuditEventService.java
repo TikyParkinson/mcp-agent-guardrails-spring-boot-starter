@@ -20,6 +20,7 @@ import io.github.tikyparkinson.mcpguardrails.audit.application.port.out.AuditLog
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEvent;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.NewAuditEvent;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -42,13 +43,18 @@ public final class RecordAuditEventService implements RecordAuditEventUseCase {
 
   @Override
   public AuditEvent publish(NewAuditEvent draft) {
+    return publishAt(draft, clock.instant());
+  }
+
+  @Override
+  public AuditEvent publishAt(NewAuditEvent draft, Instant occurredAt) {
     Objects.requireNonNull(draft, "draft");
     AuditEvent event =
         new AuditEvent(
             idGenerator.get(),
             draft.agentId(),
             draft.toolName(),
-            clock.instant(),
+            occurredAt,
             draft.emittedBy(),
             draft.type(),
             draft.detail());

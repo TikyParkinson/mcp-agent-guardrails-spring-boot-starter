@@ -26,6 +26,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ResultDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultEvaluation;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import java.util.Objects;
 import org.slf4j.Logger;
@@ -56,6 +57,11 @@ public final class AuditingEvaluateToolResult implements EvaluateToolResultUseCa
   @Override
   public boolean isNoOp() {
     return delegate.isNoOp();
+  }
+
+  @Override
+  public boolean canPassUnprojected(ToolName toolName) {
+    return delegate.canPassUnprojected(toolName);
   }
 
   @Override

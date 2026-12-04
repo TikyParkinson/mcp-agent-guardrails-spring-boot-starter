@@ -17,6 +17,7 @@ package io.github.tikyparkinson.mcpguardrails.audit.application.port.in;
 
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEvent;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.NewAuditEvent;
+import java.time.Instant;
 
 /**
  * Inbound port — the audit bus. Guardrail modules call this to record their events and decisions.
@@ -25,4 +26,13 @@ public interface RecordAuditEventUseCase {
 
   /** Completes the draft (eventId, occurredAt) and persists it. Returns the final event. */
   AuditEvent publish(NewAuditEvent draft);
+
+  /**
+   * Persists an event whose occurrence time was captured before deferred publication. Custom
+   * publishers can override this method to preserve that instant. The default uses their existing
+   * publication behavior.
+   */
+  default AuditEvent publishAt(NewAuditEvent draft, Instant occurredAt) {
+    return publish(draft);
+  }
 }

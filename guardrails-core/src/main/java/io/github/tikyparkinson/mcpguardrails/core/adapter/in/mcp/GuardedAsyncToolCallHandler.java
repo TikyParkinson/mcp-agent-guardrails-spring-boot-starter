@@ -23,6 +23,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ApprovedExecution;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Deny;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
+import io.github.tikyparkinson.mcpguardrails.core.domain.EscalationOutcome;
 import io.github.tikyparkinson.mcpguardrails.core.domain.RejectedExecution;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
@@ -31,8 +32,14 @@ import io.modelcontextprotocol.spec.McpSchema;
 import java.time.Clock;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Inbound MCP adapter for asynchronous tool specifications: evaluates the inbound guardrail chain
@@ -42,6 +49,21 @@ import reactor.core.publisher.Mono;
 public final class GuardedAsyncToolCallHandler
     implements BiFunction<
         McpAsyncServerExchange, McpSchema.CallToolRequest, Mono<McpSchema.CallToolResult>> {
+
+  private static final int MAX_WORKERS_PER_TOOL = 20;
+  private final Scheduler legacyApprovalScheduler = directHandoff("mcp-legacy-approval-");
+  private final Scheduler approvedToolScheduler;
+
+  private static Scheduler directHandoff(String threadPrefix) {
+    return Schedulers.fromExecutorService(
+        new ThreadPoolExecutor(
+            0,
+            MAX_WORKERS_PER_TOOL,
+            30,
+            TimeUnit.SECONDS,
+            new SynchronousQueue<>(),
+            Thread.ofVirtual().name(threadPrefix, 0).factory()));
+  }
 
   private final BiFunction<
           McpAsyncServerExchange, McpSchema.CallToolRequest, Mono<McpSchema.CallToolResult>>
@@ -60,6 +82,27 @@ public final class GuardedAsyncToolCallHandler
       AgentIdResolver agentIdResolver,
       Clock clock,
       EscalationResolver escalationResolver) {
+    this(
+        delegate,
+        useCase,
+        resultUseCase,
+        agentIdResolver,
+        clock,
+        escalationResolver,
+        directHandoff("mcp-approved-tool-"));
+  }
+
+  GuardedAsyncToolCallHandler(
+      BiFunction<McpAsyncServerExchange, McpSchema.CallToolRequest, Mono<McpSchema.CallToolResult>>
+          delegate,
+      EvaluateToolInvocationUseCase useCase,
+      EvaluateToolResultUseCase resultUseCase,
+      AgentIdResolver agentIdResolver,
+      Clock clock,
+      EscalationResolver escalationResolver,
+      Scheduler approvedToolScheduler) {
+    this.approvedToolScheduler =
+        Objects.requireNonNull(approvedToolScheduler, "approvedToolScheduler");
     this.delegate = Objects.requireNonNull(delegate, "delegate");
     this.useCase = Objects.requireNonNull(useCase, "useCase");
     this.resultUseCase = Objects.requireNonNull(resultUseCase, "resultUseCase");
@@ -98,11 +141,50 @@ public final class GuardedAsyncToolCallHandler
           GuardedToolCallHandler.errorResult(
               "Tool call requires approval (escalated by guardrails): " + reason));
     }
-    return switch (GuardedToolCallHandler.safeResolve(escalationResolver, context, verdict)) {
-      case ApprovedExecution _ -> guardedDelegate(exchange, request, context);
-      case RejectedExecution(String why) ->
-          Mono.just(GuardedToolCallHandler.errorResult("Tool call not approved: " + why));
-    };
+    return Mono.defer(() -> approvalOutcome(context, verdict))
+        .switchIfEmpty(Mono.just(new RejectedExecution("approval resolver returned no outcome")))
+        .onErrorResume(
+            Exception.class,
+            failure ->
+                Mono.just(
+                    new RejectedExecution(
+                        "approval resolver failed: " + failure.getClass().getSimpleName())))
+        .flatMap(this::handoffApprovedOutcome)
+        .flatMap(
+            outcome ->
+                switch (outcome) {
+                  case ApprovedExecution _ -> guardedDelegate(exchange, request, context);
+                  case RejectedExecution(String why) ->
+                      Mono.just(
+                          GuardedToolCallHandler.errorResult("Tool call not approved: " + why));
+                });
+  }
+
+  private Mono<EscalationOutcome> handoffApprovedOutcome(EscalationOutcome outcome) {
+    Mono<EscalationOutcome> signal = Mono.just(outcome);
+    if (outcome instanceof ApprovedExecution) {
+      // The completion stage may signal inline on the approver's thread.
+      return signal
+          .subscribeOn(approvedToolScheduler)
+          .onErrorReturn(
+              RejectedExecutionException.class,
+              new RejectedExecution("approved tool executor is unavailable"));
+    }
+    return signal;
+  }
+
+  private Mono<EscalationOutcome> approvalOutcome(
+      ToolInvocationContext context, ChainVerdict verdict) {
+    return escalationResolver
+        .resolveAsync(context, verdict)
+        .map(pending -> Mono.fromCompletionStage(pending.result()).doOnCancel(pending.onCancel()))
+        .orElseGet(
+            () ->
+                Mono.fromCallable(
+                        () ->
+                            GuardedToolCallHandler.safeResolve(
+                                escalationResolver, context, verdict))
+                    .subscribeOn(legacyApprovalScheduler));
   }
 
   private Mono<McpSchema.CallToolResult> guardedDelegate(

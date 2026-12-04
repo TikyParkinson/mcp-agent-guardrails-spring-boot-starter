@@ -27,6 +27,9 @@ public interface AuditLogStorePort {
   /** Persists the event. Throws a RuntimeException if the store fails. */
   void append(AuditEvent event);
 
-  /** Returns the last {@code limit} events, most recent first. {@code limit >= 1}. Never null. */
+  /**
+   * Returns up to {@code limit} events by occurrence time, most recent first. {@code limit >= 1}.
+   * Never returns null.
+   */
   List<AuditEvent> findRecent(int limit);
 }

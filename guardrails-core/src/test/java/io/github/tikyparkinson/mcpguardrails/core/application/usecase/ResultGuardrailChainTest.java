@@ -16,6 +16,7 @@
 package io.github.tikyparkinson.mcpguardrails.core.application.usecase;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -82,6 +83,13 @@ class ResultGuardrailChainTest {
     // then
     assertInstanceOf(PassThrough.class, verdict.finalDecision());
     assertEquals(List.of(), verdict.evaluations());
+  }
+
+  @Test
+  void shouldRequireProjectionWhenAnExistingGuardHasNoToolScope() {
+    var chain = new ResultGuardrailChain(List.of(passThrough("existing-guard")));
+
+    assertFalse(chain.canPassUnprojected(CONTEXT.toolName()));
   }
 
   @Test

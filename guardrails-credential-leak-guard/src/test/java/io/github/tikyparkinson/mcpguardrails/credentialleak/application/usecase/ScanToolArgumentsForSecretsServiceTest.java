@@ -61,7 +61,7 @@ class ScanToolArgumentsForSecretsServiceTest {
 
     // then
     assertEquals(
-        List.of("openai@arguments.token"),
+        List.of("openai@arguments.{value#0}"),
         result.findings().stream().map(SecretFinding::describe).toList());
   }
 

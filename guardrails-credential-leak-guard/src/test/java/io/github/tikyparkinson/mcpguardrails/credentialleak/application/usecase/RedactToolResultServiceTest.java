@@ -97,7 +97,7 @@ class RedactToolResultServiceTest {
         List.of("openai@result.text[0]"),
         redaction.textFindings().stream().map(SecretFinding::describe).toList());
     assertEquals(
-        List.of("openai@result.structured.conn"),
+        List.of("openai@result.structured.{value#0}"),
         redaction.structuredFindings().stream().map(SecretFinding::describe).toList());
   }
 

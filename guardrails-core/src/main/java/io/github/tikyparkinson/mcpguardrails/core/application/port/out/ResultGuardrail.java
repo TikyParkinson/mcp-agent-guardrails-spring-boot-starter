@@ -16,6 +16,7 @@
 package io.github.tikyparkinson.mcpguardrails.core.application.port.out;
 
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultDecision;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 
 /**
@@ -33,6 +34,14 @@ public interface ResultGuardrail {
   /** Evaluation order: lower runs earlier. Ties are broken by {@link #name()} ascending. */
   default int order() {
     return 0;
+  }
+
+  /**
+   * Whether this guardrail can affect the result of this tool. Return false only when inspection
+   * always passes through for that tool, regardless of the result.
+   */
+  default boolean appliesTo(ToolName toolName) {
+    return true;
   }
 
   /** Inspects the tool result. Never returns null. */

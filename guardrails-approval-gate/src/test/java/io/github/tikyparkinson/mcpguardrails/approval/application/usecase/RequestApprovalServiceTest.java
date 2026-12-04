@@ -29,6 +29,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.tikyparkinson.mcpguardrails.approval.adapter.out.channel.InMemoryApprovalRequestAdapter;
 import io.github.tikyparkinson.mcpguardrails.approval.application.port.out.ApprovalRequestPort;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalDecision;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalId;
@@ -41,6 +42,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -61,6 +63,42 @@ class RequestApprovalServiceTest {
     when(approvalPort.submit(any())).thenReturn(true);
     when(approvalPort.awaitDecision(any(), any())).thenReturn(Optional.empty());
     service = new RequestApprovalService(approvalPort, POLICY);
+  }
+
+  @Test
+  void shouldKeepLegacyChannelWhenNoAsyncWaitIsSupported() {
+    assertTrue(service.requestApprovalAsync("agent", "tool", ARGUMENTS, "review", NOW).isEmpty());
+    verify(approvalPort, never()).submit(any());
+  }
+
+  @Test
+  void shouldRejectImmediatelyWhenAsyncAdmissionIsFull() throws Exception {
+    var channel = new InMemoryApprovalRequestAdapter(1, 1);
+    var useCase = new RequestApprovalService(channel, new ApprovalPolicy(TIMEOUT, 1, 1, true));
+    var admitted =
+        useCase.requestApprovalAsync("agent", "tool", ARGUMENTS, "review", NOW).orElseThrow();
+
+    var refused =
+        useCase.requestApprovalAsync("agent", "tool", ARGUMENTS, "review", NOW).orElseThrow();
+    assertEquals(
+        Rejected.byQuota(1), refused.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+    refused.onCancel().run();
+    admitted.onCancel().run();
+  }
+
+  @Test
+  void shouldReleaseTheAsyncRequestWhenTheDeadlineExpires() throws Exception {
+    var channel = new InMemoryApprovalRequestAdapter(1, 1);
+    var timeout = Duration.ofMillis(25);
+    var useCase = new RequestApprovalService(channel, new ApprovalPolicy(timeout, 1, 1, true));
+
+    var pending =
+        useCase.requestApprovalAsync("agent", "tool", ARGUMENTS, "review", NOW).orElseThrow();
+
+    assertEquals(
+        Rejected.byTimeout(timeout),
+        pending.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+    assertTrue(useCase.pendingApprovals().isEmpty());
   }
 
   @Test

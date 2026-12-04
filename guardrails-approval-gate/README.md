@@ -18,7 +18,7 @@ No auto-configuration here yet — the `spring-boot-starter` integration ships s
   this job, since the decision combiner keeps the first escalation it finds and nothing running
   later can lower it back to allow.
 - The invocation is published as an approval request — agent, tool, arguments and the reason the
-  guardrails gave — and the calling thread waits.
+  guardrails gave. Synchronous clients wait on the calling thread.
 - A person approves or rejects it through whatever channel the operator exposes (below). The first
   decision wins; later ones are refused rather than overwriting it.
 - Approved, the tool runs — and its result still goes through the outbound chain. Approving that
@@ -46,7 +46,7 @@ mcp:
       max-pending-per-agent: 5
 ```
 
-**Two quotas, because they defend against different things.** Every wait holds a server thread, so
+**Two quotas, because they defend against different things.** Synchronous waits hold server threads, so
 the global one keeps the pool from draining. The per-agent one stops a single looping agent — the
 very thing `anomaly-detector` escalates — from filling the global quota and leaving every other
 agent unable to get anything approved, which would be a denial of service against the approval
@@ -123,9 +123,12 @@ influence.
 
 ## What this guardrail cannot do
 
-It cannot pause without holding a thread. The MCP handler this project decorates is synchronous,
-so holding an invocation means holding its thread; there is no way around that short of taking the
-guardrails to the SDK's asynchronous mode. The quotas above exist because of it.
+Synchronous MCP calls hold their calling thread. Asynchronous MCP calls using the default channel
+are admitted and start the approval deadline when the call subscribes. They await the decision
+without occupying a worker. Cancellation releases the admission. A custom channel implementing
+`AsyncApprovalRequestPort` can offer the same lifecycle. Legacy blocking implementations use
+a dedicated executor with 20 workers per tool and no waiting queue. Full capacity rejects the call before
+execution. Cancelling an asynchronous wait releases admission without recording a timeout.
 
 It does not decide who may approve, and it does not verify that the approver is who they claim.
 Both belong to the channel you expose.

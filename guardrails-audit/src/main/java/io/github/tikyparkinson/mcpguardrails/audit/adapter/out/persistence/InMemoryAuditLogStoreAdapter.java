@@ -17,21 +17,25 @@ package io.github.tikyparkinson.mcpguardrails.audit.adapter.out.persistence;
 
 import io.github.tikyparkinson.mcpguardrails.audit.application.port.out.AuditLogStorePort;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEvent;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Deque;
+import java.util.Comparator;
 import java.util.List;
+import java.util.NavigableSet;
 import java.util.Objects;
+import java.util.TreeSet;
 
 /**
- * Default in-memory audit log store: a bounded, thread-safe buffer that evicts the oldest event
- * once {@code maxEvents} is exceeded. Intended for development and as the zero-configuration
- * default; replace it by exposing your own {@link AuditLogStorePort} bean.
+ * Default in-memory audit log store: a bounded, thread-safe buffer that evicts the oldest event by
+ * occurrence time once {@code maxEvents} is exceeded. Intended for development and as the
+ * zero-configuration default; replace it by exposing your own {@link AuditLogStorePort} bean.
  */
 public final class InMemoryAuditLogStoreAdapter implements AuditLogStorePort {
 
-  private final Deque<AuditEvent> events = new ArrayDeque<>();
+  private final NavigableSet<StoredEvent> events =
+      new TreeSet<>(
+          Comparator.comparing((StoredEvent entry) -> entry.event().occurredAt())
+              .thenComparingLong(StoredEvent::sequence));
   private final int maxEvents;
+  private long nextSequence;
 
   public InMemoryAuditLogStoreAdapter(int maxEvents) {
     if (maxEvents < 1) {
@@ -42,23 +46,19 @@ public final class InMemoryAuditLogStoreAdapter implements AuditLogStorePort {
 
   @Override
   public synchronized void append(AuditEvent event) {
-    Objects.requireNonNull(event, "event");
-    if (events.size() == maxEvents) {
-      events.removeFirst();
+    events.add(new StoredEvent(Objects.requireNonNull(event, "event"), nextSequence++));
+    if (events.size() > maxEvents) {
+      events.pollFirst();
     }
-    events.addLast(event);
   }
 
   @Override
   public synchronized List<AuditEvent> findRecent(int limit) {
     requirePositive(limit);
-    List<AuditEvent> recent = new ArrayList<>(Math.min(limit, events.size()));
-    var it = events.descendingIterator();
-    while (it.hasNext() && recent.size() < limit) {
-      recent.add(it.next());
-    }
-    return List.copyOf(recent);
+    return events.descendingSet().stream().limit(limit).map(StoredEvent::event).toList();
   }
+
+  private record StoredEvent(AuditEvent event, long sequence) {}
 
   private static void requirePositive(int limit) {
     if (limit < 1) {

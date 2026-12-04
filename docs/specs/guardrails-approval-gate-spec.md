@@ -343,15 +343,14 @@ store real ⇒ sin Testcontainers.
    ocupará el hueco. No es un agravante —expirar la libera igual— pero explica por qué la lista
    de pendientes de un agente descontrolado se rellena sola.
 
-4. **Espera bloqueante, y por eso hay cuotas.** El handler de core es síncrono
-   (`BiFunction<McpSyncServerExchange, CallToolRequest, CallToolResult>`) y el proyecto solo
-   decora `SyncToolSpecification`, así que retener una invocación es retener su hilo; no hay forma
-   de "pausar" sin ello sin llevar los guardrails al modo asíncrono del SDK, que es otro alcance.
+4. **Espera de aprobación y cuotas.** En el adaptador síncrono
+   (`BiFunction<McpSyncServerExchange, CallToolRequest, CallToolResult>`), retener una invocación
+   ocupa su hilo. El adaptador asíncrono y el canal de memoria esperan la decisión sin ocupar un
+   hilo. Si un puerto personalizado solo admite la espera bloqueante, el adaptador asíncrono la
+   desplaza a un trabajador acotado.
 
-   Cuánto duele depende del modelo de hilos, que este módulo no elige: sobre hilos virtuales el
-   coste es despreciable —diez mil esperas concurrentes medidas en unos 30 MB—, sobre hilos de
-   plataforma cada espera es una porción real de un pool de un par de cientos. De ahí el default
-   conservador de `max-pending` (§6) y la regla de no esperar con un lock tomado (§5.2).
+   En ambos modos, `max-pending` (§6) limita las solicitudes admitidas, y el canal no retiene
+   un lock mientras espera una decisión (§5.2).
 
 5. **Los argumentos viajan al aprobador, y hay un camino en el que eso duele.** Sin ellos la
    aprobación es una firma en blanco, así que el default es incluirlos. Pero existe una
@@ -388,3 +387,30 @@ store real ⇒ sin Testcontainers.
 
    La regla dura de §5.2 sigue vigente y por el mismo motivo: `get(timeout)` tampoco puede
    ejecutarse con un lock del adaptador retenido.
+
+
+## Contrato de espera asíncrona
+
+El canal de memoria usa `AsyncApprovalRequestPort` para esperar una solicitud ya admitida sin
+mantener un hilo. La solicitud pasa las cuotas global y por agente, aparece en la lista de
+pendientes y arma el mismo plazo que la ruta síncrona. Aprobar, rechazar, vencer el plazo,
+cancelar la espera o fallar al programar el plazo libera su plaza una sola vez. Las decisiones
+inmediatas de saturación no pasan por un planificador de trabajo bloqueante.
+
+El Starter intenta registrar cada decisión asíncrona con la hora de resolución. Las decisiones
+humanas disponen de 20 trabajadores y 40 plazas en espera. Los rechazos automáticos disponen
+de un trabajador y otras 40 plazas. Si la cola correspondiente está llena, el ejecutor está
+cerrado o el almacén falla, el Starter registra un aviso y entrega la decisión original. Las solicitudes que siguen pendientes o se cancelan sin decisión no ocupan la cola.
+Durante el cierre ordenado, el Starter deja de aceptar eventos y espera hasta cinco segundos a
+que termine la publicación antes de cerrar el almacén. La cola vive en memoria y se pierde si
+el proceso termina antes de vaciarla.
+
+Una instancia de `AuditingRequestApproval` creada directamente publica en el hilo que recibe la
+decisión. Las colas y el cierre gestionado corresponden al Starter.
+
+`APPROVAL_RESOLVED` acredita la decisión. Si el ejecutor de herramientas aprobadas está lleno,
+el adaptador devuelve al cliente un error de ejecución posterior a la decisión. El registro de
+aprobación por sí solo no acredita que la herramienta haya empezado.
+
+Cada herramienta con un puerto personalizado bloqueante usa un ejecutor de 20 plazas sin cola.
+Al agotarse las plazas, la invocación se rechaza.

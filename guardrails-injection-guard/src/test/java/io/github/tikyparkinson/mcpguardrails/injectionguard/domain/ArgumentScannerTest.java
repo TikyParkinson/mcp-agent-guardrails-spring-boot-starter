@@ -53,15 +53,16 @@ class ArgumentScannerTest {
 
     // then
     assertEquals(
-        List.of(new ScanResult.Finding("evil", InjectionSeverity.MALICIOUS, "query")),
+        List.of(new ScanResult.Finding("evil", InjectionSeverity.MALICIOUS, "{value#0}")),
         result.findings());
   }
 
   @Test
   void shouldFindMatchesInNestedMapsAndListsWithFullPaths() {
     // given
-    Map<String, Object> arguments =
-        Map.of("filters", Map.of("name", "sketchy value"), "items", List.of("ok", "evil payload"));
+    Map<String, Object> arguments = new java.util.LinkedHashMap<>();
+    arguments.put("filters", Map.of("name", "sketchy value"));
+    arguments.put("items", List.of("ok", "evil payload"));
 
     // when
     ScanResult result = ArgumentScanner.scan(arguments, RULES);
@@ -71,11 +72,12 @@ class ArgumentScannerTest {
     assertTrue(
         result
             .findings()
-            .contains(new ScanResult.Finding("sus", InjectionSeverity.SUSPICIOUS, "filters.name")));
+            .contains(
+                new ScanResult.Finding("sus", InjectionSeverity.SUSPICIOUS, "{value#0}{value#0}")));
     assertTrue(
         result
             .findings()
-            .contains(new ScanResult.Finding("evil", InjectionSeverity.MALICIOUS, "items[1]")));
+            .contains(new ScanResult.Finding("evil", InjectionSeverity.MALICIOUS, "{value#1}[1]")));
   }
 
   @Test
@@ -88,6 +90,14 @@ class ArgumentScannerTest {
 
     // when / then
     assertTrue(ArgumentScanner.scan(arguments, RULES).clean());
+  }
+
+  @Test
+  void shouldReportIncompleteInspectionForUnsupportedValueTypes() {
+    ScanResult result = ArgumentScanner.scan(Map.of("value", new Object()), RULES);
+
+    assertTrue(result.clean());
+    assertFalse(result.complete());
   }
 
   @Test
@@ -213,7 +223,7 @@ class ArgumentScannerTest {
             .anyMatch(
                 f ->
                     f.ruleId().equals("evil")
-                        && f.argumentPath().startsWith("outer.{key#")
+                        && f.argumentPath().matches("\\{value#[0-9]+}\\{key#[0-9]+}")
                         && !f.argumentPath().contains("evil payload")));
   }
 

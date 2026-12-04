@@ -55,13 +55,25 @@ starter the same way: expose a bean and it joins the outbound chain. To drive it
 resultUseCase, agentIdResolver, clock)`, or to the six-argument overload if you also supply an
 `EscalationResolver`.
 
-With no `ResultGuardrail` registered the outbound chain is a no-op: the result is returned by
-identity, exactly as before the SPI existed.
+With no `ResultGuardrail` registered, the outbound chain returns the same result without
+building an inspection view. A custom result use case can report the same behavior through
+`isNoOp()`.
 
-Outbound guardrails see every redactable text of the result — the text of each `TextContent` and
-of each `EmbeddedResource` carrying textual contents, so a tool returning a file as a resource is
-inspected too — which they may redact positionally, plus its structured content, which is
-read-only: a secret found there can only be answered with `Block`.
+Outbound guards receive redactable text from text content and textual embedded resources. They
+also receive read-only structured values, metadata, and resource descriptors. Existing structured
+map fields retain their names. Additional fields are grouped under `$mcp`, with a numeric suffix
+if needed. Each printable blob is decoded once for inspection. Redaction uses the recorded
+positions and preserves the other fields of the outgoing result.
+
+Inspection uses an adapter-wide work budget of 10,000 nodes, 64 levels and 1,048,576 UTF-16 code
+units. The budget counts work across the result, including structured values, descriptors and each
+Base64 input considered for decoding. When projection cannot complete, the handler returns an
+MCP tool error if any guardrail applies to the tool. A scoped guardrail can override
+`ResultGuardrail.appliesTo(ToolName)` to declare tools it always passes through. If all guardrails
+exclude the tool, the handler returns its original result. Nested JSON maps and lists in the
+inspection view are immutable copies. The built-in guards block incomplete inspection, including
+unsupported structured values and text blobs that cannot be decoded within the per-blob limit.
+Binary image and audio payloads remain outside text inspection.
 
 ## Agent identity
 

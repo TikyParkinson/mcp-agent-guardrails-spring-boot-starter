@@ -166,7 +166,7 @@ class InjectionResultGuardrailTest {
     Block incompleteBlock =
         assertInstanceOf(
             Block.class, redactMode.inspect(context("fetch_page", List.of("huge"), Map.of())));
-    assertTrue(incompleteBlock.reason().contains("too large"));
+    assertTrue(incompleteBlock.reason().contains("could not be fully scanned"));
   }
 
   @Test

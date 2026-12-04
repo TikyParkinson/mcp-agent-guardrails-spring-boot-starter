@@ -157,7 +157,7 @@ class CredentialLeakResultGuardrailTest {
 
     // then
     assertEquals(
-        "tool structured result too large to scan for credentials",
+        "tool structured result could not be fully scanned for credentials",
         assertInstanceOf(Block.class, decision).reason());
   }
 

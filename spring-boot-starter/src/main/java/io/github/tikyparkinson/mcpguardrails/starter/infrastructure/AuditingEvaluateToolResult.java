@@ -25,6 +25,8 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.Redact;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultEvaluation;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import java.util.Objects;
 import org.slf4j.Logger;
@@ -53,20 +55,38 @@ public final class AuditingEvaluateToolResult implements EvaluateToolResultUseCa
   }
 
   @Override
+  public boolean isNoOp() {
+    return delegate.isNoOp();
+  }
+
+  @Override
+  public boolean canPassUnprojected(ToolName toolName) {
+    return delegate.canPassUnprojected(toolName);
+  }
+
+  @Override
   public ResultVerdict evaluate(ToolResultContext context) {
     ResultVerdict verdict = delegate.evaluate(context);
     for (ResultEvaluation evaluation : verdict.evaluations()) {
-      publish(context, evaluation);
+      publish(context.agentId().value(), context.toolName().value(), evaluation);
     }
     return verdict;
   }
 
-  private void publish(ToolResultContext context, ResultEvaluation evaluation) {
+  @Override
+  public void projectionBlocked(ToolInvocationContext invocation, String reason) {
+    publish(
+        invocation.agentId().value(),
+        invocation.toolName().value(),
+        new ResultEvaluation("result-inspection", new Block(reason)));
+  }
+
+  private void publish(String agentId, String toolName, ResultEvaluation evaluation) {
     try {
       auditBus.publish(
           new NewAuditEvent(
-              context.agentId().value(),
-              context.toolName().value(),
+              agentId,
+              toolName,
               evaluation.guardrailName(),
               typeOf(evaluation.decision()),
               reasonOf(evaluation.decision())));

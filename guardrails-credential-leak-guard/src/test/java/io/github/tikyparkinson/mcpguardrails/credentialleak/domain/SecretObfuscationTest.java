@@ -55,7 +55,7 @@ class SecretObfuscationTest {
     // then the braces say it was a key rather than a value, and the literal secret never appears in
     // the finding location (which reaches both the model and the audit log)
     String location = result.findings().get(0).location();
-    assertEquals("arguments.payload{key#0}", location);
+    assertEquals("arguments.{value#0}{key#0}", location);
     assertFalse(location.contains(AWS_KEY));
   }
 
@@ -118,7 +118,7 @@ class SecretObfuscationTest {
     // when the location is read
     // then the suffix is the only trace that decoding happened; the decoded text is scanned and
     // dropped, never recorded, exactly like the original
-    assertEquals("arguments.blob(base64)", result.findings().get(0).location());
+    assertEquals("arguments.{value#0}(base64)", result.findings().get(0).location());
   }
 
   @Test
@@ -129,7 +129,7 @@ class SecretObfuscationTest {
 
     // when the findings are read
     // then depth and decoding compose
-    assertEquals("arguments.cfg.inner(base64)", result.findings().get(0).location());
+    assertEquals("arguments.{value#0}{value#0}(base64)", result.findings().get(0).location());
   }
 
   @Test

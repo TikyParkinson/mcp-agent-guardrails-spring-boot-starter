@@ -73,7 +73,7 @@ class BuiltInInjectionRulesTest {
 
     // then
     assertEquals(
-        List.of(new ScanResult.Finding("base64-blob", InjectionSeverity.SUSPICIOUS, "payload")),
+        List.of(new ScanResult.Finding("base64-blob", InjectionSeverity.SUSPICIOUS, "{value#0}")),
         result.findings());
   }
 

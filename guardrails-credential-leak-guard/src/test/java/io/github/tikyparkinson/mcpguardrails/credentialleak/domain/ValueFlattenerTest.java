@@ -38,7 +38,7 @@ class ValueFlattenerTest {
    * structure is walked rather than about that.
    */
   private static List<String> valuePaths(Map<String, Object> values) {
-    return paths(values).stream().filter(path -> !path.contains("{")).toList();
+    return paths(values).stream().filter(path -> !path.contains("{key#")).toList();
   }
 
   @Test
@@ -47,7 +47,7 @@ class ValueFlattenerTest {
     List<FlattenedValue> flattened = ValueFlattener.flatten(Map.of("token", "abc")).values();
 
     // then: the value, plus the key itself, which is scannable since F-5
-    assertTrue(flattened.contains(new FlattenedValue("token", "abc")));
+    assertTrue(flattened.contains(new FlattenedValue("{value#0}", "abc")));
   }
 
   @Test
@@ -56,7 +56,7 @@ class ValueFlattenerTest {
     Map<String, Object> values = Map.of("db", Map.of("password", "s3cr3t"));
 
     // when / then
-    assertEquals(List.of("db.password"), valuePaths(values));
+    assertEquals(List.of("{value#0}{value#0}"), valuePaths(values));
   }
 
   @Test
@@ -68,7 +68,7 @@ class ValueFlattenerTest {
     List<String> paths = valuePaths(values);
 
     // then
-    assertEquals(List.of("items[0]", "items[1]"), paths);
+    assertEquals(List.of("{value#0}[0]", "{value#0}[1]"), paths);
   }
 
   @Test
@@ -81,7 +81,15 @@ class ValueFlattenerTest {
     values.put("token", "abc");
 
     // when / then
-    assertEquals(List.of("token"), valuePaths(values));
+    assertEquals(1, valuePaths(values).size());
+  }
+
+  @Test
+  void shouldReportIncompleteInspectionForUnsupportedValueTypes() {
+    FlattenedArguments result = ValueFlattener.flatten(Map.of("value", new Object()));
+
+    assertFalse(result.complete());
+    assertEquals(List.of("{key#0}"), result.values().stream().map(FlattenedValue::path).toList());
   }
 
   @Test
@@ -184,7 +192,7 @@ class ValueFlattenerTest {
     // when it is flattened
     // then the value is still reached and no key is emitted for the number: a number cannot hold
     // a credential, and stringifying it would only add noise
-    assertEquals(List.of("byId.1"), valuePaths(values));
+    assertEquals(List.of("{value#0}{value#0}"), valuePaths(values));
     assertTrue(paths(values).stream().noneMatch(path -> path.contains("{1}")));
   }
 
@@ -206,6 +214,6 @@ class ValueFlattenerTest {
     Map<String, Object> values = Map.of("outer", Map.of("inner", new ArrayList<>(List.of("v"))));
 
     // when / then
-    assertEquals(List.of("outer.inner[0]"), valuePaths(values));
+    assertEquals(List.of("{value#0}{value#0}[0]"), valuePaths(values));
   }
 }

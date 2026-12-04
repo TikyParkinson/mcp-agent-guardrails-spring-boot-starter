@@ -23,6 +23,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ResultDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultDecisionCombiner;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultEvaluation;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -50,6 +51,16 @@ public final class ResultGuardrailChain implements EvaluateToolResultUseCase {
   public ResultGuardrailChain(List<ResultGuardrail> guardrails) {
     Objects.requireNonNull(guardrails, "guardrails");
     this.guardrails = sortedUniqueCopy(guardrails);
+  }
+
+  @Override
+  public boolean isNoOp() {
+    return guardrails.isEmpty();
+  }
+
+  @Override
+  public boolean canPassUnprojected(ToolName toolName) {
+    return guardrails.stream().noneMatch(guardrail -> guardrail.appliesTo(toolName));
   }
 
   @Override

@@ -73,8 +73,16 @@ Paquete `io.github.tikyparkinson.mcpguardrails.audit.application.port`.
 public interface RecordAuditEventUseCase {
   /** Completa el borrador (eventId, occurredAt) y lo persiste. Devuelve el evento final. */
   AuditEvent publish(NewAuditEvent draft);
+
+  default AuditEvent publishAt(NewAuditEvent draft, Instant occurredAt) {
+    return publish(draft);
+  }
 }
 ```
+
+El Starter puede capturar la hora de una decisión antes de encolar su publicación.
+`RecordAuditEventService.publishAt` persiste esa hora. El método por defecto permite que las
+implementaciones existentes sigan registrando con su propio reloj.
 
 ### 3.2 `AuditLogStorePort` — puerto de salida
 
@@ -87,7 +95,7 @@ public interface AuditLogStorePort {
   /** Persiste el evento. Lanza RuntimeException si el store falla (no traga errores). */
   void append(AuditEvent event);
 
-  /** Últimos {@code limit} eventos, más reciente primero. limit >= 1. Nunca null. */
+  /** Últimos {@code limit} eventos por hora de ocurrencia, más reciente primero. limit >= 1. Nunca null. */
   List<AuditEvent> findRecent(int limit);
 }
 ```
@@ -128,8 +136,9 @@ core: los adapters pueden depender de contratos externos).
 Paquete `audit.adapter.out.persistence`.
 
 1. **`InMemoryAuditLogStoreAdapter`** (default): buffer acotado thread-safe
-   (`ArrayDeque` + `synchronized`, o `ConcurrentLinkedDeque` + contador), capacidad máxima
-   configurable (default 1000), desaloja el más antiguo al superarla. Sin Testcontainers
+   (`NavigableSet` + `synchronized`), capacidad máxima configurable (default 1000). Retiene los
+   eventos de ocurrencia más reciente. Si varios tienen la misma hora, prevalece el último
+   almacenado. Sin Testcontainers
    (no hay store real). El starter lo registrará `@ConditionalOnMissingBean`.
 2. **`JdbcAuditLogStoreAdapter`** (referencia): usa `JdbcClient` de spring-jdbc contra la tabla
    `mcp_audit_log`. DDL de referencia en `src/main/resources/mcp-guardrails-audit-schema.sql`:

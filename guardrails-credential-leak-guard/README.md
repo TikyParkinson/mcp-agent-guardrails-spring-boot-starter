@@ -25,10 +25,11 @@ the `spring-boot-starter` integration ships separately.
   [guardrails-injection-guard](../guardrails-injection-guard) so both stop reading the same
   arguments at the same point.
 - **Map keys are scanned as well as map values.** A credential used as a field name is still a
-  credential sitting in the arguments. The location says which it was: `arguments.payload.token`
-  for a value, `arguments.payload{token}` for a key.
+  credential sitting in the arguments. Locations use positional segments for both keys and
+  values. A location can identify a value as `arguments.{value#0}` or a key as
+  `arguments.{key#0}`. Map names are omitted from diagnostic paths.
 - **Text that turns out to be Base64 is decoded and scanned too**, reported as
-  `arguments.blob(base64)`. A `.env` or a configuration blob serialized into an argument is
+  `arguments.{value#0}(base64)`. A `.env` or a configuration blob serialized into an argument is
   Base64 without anyone trying to fool anyone, and it used to sail past every pattern. Only one
   level is decoded — Base64 inside Base64 is deliberate obfuscation, and unbounded recursion is a
   decompression bomb waiting for someone.

@@ -29,6 +29,8 @@ No auto-configuration here — the [spring-boot-starter](../spring-boot-starter)
 * `APPROVAL_RESOLVED` records how an escalation ended: approved or rejected by a named person, or
   closed with no person involved — an expiry or a saturated queue. Who lifted a block and when is
   the event a governance product most needs, and it belongs in the same trail as the rest.
+  The default audit bus preserves the decision time when the Starter publishes it asynchronously.
+  Custom buses can override `RecordAuditEventUseCase.publishAt` to preserve that time too.
 * The `audit` guardrail is the one exception: its own unconditional `Allow` is not recorded, since
   it would repeat after every `TOOL_INVOKED` and say nothing.
 * Tool arguments are **never** persisted (PII/secret risk) — only agent, tool, instant,

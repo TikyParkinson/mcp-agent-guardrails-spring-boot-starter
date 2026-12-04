@@ -182,7 +182,11 @@ resultado por la cadena de salida:
    - `textContents`: el texto de cada `McpSchema.TextContent` y el de cada
      `McpSchema.EmbeddedResource` cuyo `resource()` sea `TextResourceContents`, en orden de
      aparición;
-   - `structuredContent`: `result.structuredContent()` si es `Map<String,Object>`, si no vacío;
+   - `structuredContent`: los campos originales si el resultado estructurado es un mapa. La
+     proyección añade otros valores estructurados, metadatos y descriptores de recursos bajo una
+     clave reservada sin colisiones (`$mcp` o su variante numerada). Estos campos se inspeccionan
+     en modo de solo lectura y nunca se insertan en la respuesta MCP. Los filtros integrados
+     bloquean si la inspección requerida queda incompleta;
    - `error`: `Boolean.TRUE.equals(result.isError())`;
    - `agentId`, `toolName`, `occurredAt`: los mismos que se usaron en la entrada.
 3. `switch (resultUseCase.evaluate(context).finalDecision())`:
@@ -293,3 +297,22 @@ Cualquier dependencia adicional que aparezca en el `pom.xml` es rechazo automát
 6. **La traza de salida es un `ResultVerdict` propio, no se mezcla en `ChainVerdict`.** Son dos
    momentos distintos del ciclo de vida con veredictos de tipos distintos; unificarlos obligaría a
    cambiar `ChainVerdict`, que es exactamente lo que §5.1 prohíbe.
+
+
+## Límites y estabilidad de la proyección MCP
+
+El adaptador omite la proyección si el puerto de evaluación declara `isNoOp()`. En caso contrario,
+la proyección comparte un presupuesto de 10.000 nodos, 64 niveles y 1.048.576 unidades UTF-16 entre
+contenidos, descriptores, los textos Base64 que se consideran para decodificar y la inspección
+estructurada. Si la proyección no se puede completar, el adaptador devuelve un error MCP
+cuando al menos un guardrail puede inspeccionar la herramienta. La redacción reutiliza las
+posiciones obtenidas durante la inspección, sin decodificar otra vez los recursos.
+
+Las colecciones JSON anidadas de la vista son copias inmutables que mantienen los valores nulos.
+Los objetos opacos se representan como valores no inspeccionados y los filtros integrados bloquean
+si no pueden completar el escaneo. La vista no cambia el objeto MCP original ni las colecciones
+enviadas al cliente.
+
+El Starter registra el bloqueo de la proyección como `RESULT_BLOCKED` con el motivo del límite
+y los identificadores de la invocación. Si todos los guardrails excluyen la herramienta, el
+adaptador entrega el resultado original según el [contrato de alcance de la proyección](guardrails-core-outbound-projection-scope-spec.md).

@@ -16,6 +16,7 @@
 package io.github.tikyparkinson.mcpguardrails.approval.adapter.in.escalation;
 
 import io.github.tikyparkinson.mcpguardrails.approval.application.port.in.RequestApprovalUseCase;
+import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalDecision;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.Approved;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.Rejected;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.out.EscalationResolver;
@@ -23,9 +24,11 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ApprovedExecution;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
 import io.github.tikyparkinson.mcpguardrails.core.domain.EscalationOutcome;
+import io.github.tikyparkinson.mcpguardrails.core.domain.PendingDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.RejectedExecution;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Turns an escalated verdict into a real pause: the invocation waits here until a person decides,
@@ -52,12 +55,30 @@ public final class ApprovalGate implements EscalationResolver {
   public EscalationOutcome resolve(ToolInvocationContext context, ChainVerdict verdict) {
     Objects.requireNonNull(context, "context");
     Objects.requireNonNull(verdict, "verdict");
-    return switch (useCase.requestApproval(
-        context.agentId().value(),
-        context.toolName().value(),
-        context.arguments(),
-        reasonOf(verdict),
-        context.occurredAt())) {
+    return outcomeOf(
+        useCase.requestApproval(
+            context.agentId().value(),
+            context.toolName().value(),
+            context.arguments(),
+            reasonOf(verdict),
+            context.occurredAt()));
+  }
+
+  @Override
+  public Optional<PendingDecision<EscalationOutcome>> resolveAsync(
+      ToolInvocationContext context, ChainVerdict verdict) {
+    return useCase
+        .requestApprovalAsync(
+            context.agentId().value(),
+            context.toolName().value(),
+            context.arguments(),
+            reasonOf(verdict),
+            context.occurredAt())
+        .map(pending -> pending.map(ApprovalGate::outcomeOf));
+  }
+
+  private static EscalationOutcome outcomeOf(ApprovalDecision decision) {
+    return switch (decision) {
       case Approved(String approver) -> new ApprovedExecution(approver);
       case Rejected(String approver, String reason) ->
           new RejectedExecution(reason + " (by " + approver + ")");

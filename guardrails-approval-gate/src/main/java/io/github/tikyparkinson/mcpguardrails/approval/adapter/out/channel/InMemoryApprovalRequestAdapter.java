@@ -15,16 +15,18 @@
  */
 package io.github.tikyparkinson.mcpguardrails.approval.adapter.out.channel;
 
-import io.github.tikyparkinson.mcpguardrails.approval.application.port.out.ApprovalRequestPort;
+import io.github.tikyparkinson.mcpguardrails.approval.application.port.out.AsyncApprovalRequestPort;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalDecision;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalId;
 import io.github.tikyparkinson.mcpguardrails.approval.domain.ApprovalRequest;
+import io.github.tikyparkinson.mcpguardrails.core.domain.PendingDecision;
 import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -46,7 +48,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * only visible on the replica that created it, so the human channel must reach that replica or this
  * adapter must be replaced by a shared one.
  */
-public final class InMemoryApprovalRequestAdapter implements ApprovalRequestPort {
+public final class InMemoryApprovalRequestAdapter implements AsyncApprovalRequestPort {
 
   private final int maxPending;
   private final int maxPendingPerAgent;
@@ -116,6 +118,35 @@ public final class InMemoryApprovalRequestAdapter implements ApprovalRequestPort
       return Optional.empty();
     } finally {
       release(id);
+    }
+  }
+
+  @Override
+  public PendingDecision<Optional<ApprovalDecision>> awaitDecisionAsync(
+      ApprovalId id, Duration timeout) {
+    Objects.requireNonNull(id, "id");
+    Objects.requireNonNull(timeout, "timeout");
+    PendingApproval approval = pending.get(id);
+    if (approval == null) {
+      return new PendingDecision<>(CompletableFuture.completedFuture(Optional.empty()), () -> {});
+    }
+    CompletableFuture<ApprovalDecision> decision = approval.decision();
+    try {
+      return new PendingDecision<>(
+          decision
+              .orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS)
+              .handle(
+                  (value, error) -> {
+                    release(id);
+                    if (error instanceof CancellationException cancelled) {
+                      throw cancelled;
+                    }
+                    return Optional.ofNullable(value);
+                  }),
+          () -> decision.cancel(false));
+    } catch (RuntimeException failure) {
+      release(id);
+      throw failure;
     }
   }
 

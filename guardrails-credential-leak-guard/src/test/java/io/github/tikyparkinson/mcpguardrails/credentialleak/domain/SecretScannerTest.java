@@ -51,7 +51,7 @@ class SecretScannerTest {
 
     // then
     assertEquals(
-        List.of("openai@arguments.token"),
+        List.of("openai@arguments.{value#0}"),
         result.findings().stream().map(SecretFinding::describe).toList());
   }
 
@@ -77,7 +77,20 @@ class SecretScannerTest {
 
     // then
     assertEquals(
-        List.of("assignment@result.structured.db.conn[0]"),
+        List.of("assignment@result.structured.{value#0}{value#0}[0]"),
+        result.findings().stream().map(SecretFinding::describe).toList());
+  }
+
+  @Test
+  void shouldUseOnlyPositionsWhenReportingNestedValues() {
+    Map<String, Object> values = Map.of("private field", Map.of("another private field", "match"));
+    List<SecretPattern> patterns =
+        List.of(SecretPattern.of("test-marker", "match", SecretSeverity.SUSPECTED));
+
+    SecretScanResult result = SecretScanner.scan(values, patterns, "result.structured");
+
+    assertEquals(
+        List.of("test-marker@result.structured.{value#0}{value#0}"),
         result.findings().stream().map(SecretFinding::describe).toList());
   }
 

@@ -58,7 +58,7 @@ public final class CredentialLeakResultGuardrail implements ResultGuardrail {
               .formatted(CredentialLeakGuardrail.describe(redaction.structuredFindings())));
     }
     if (!redaction.structuredScanComplete()) {
-      return new Block("tool structured result too large to scan for credentials");
+      return new Block("tool structured result could not be fully scanned for credentials");
     }
     if (redaction.textFindings().isEmpty()) {
       return new PassThrough();

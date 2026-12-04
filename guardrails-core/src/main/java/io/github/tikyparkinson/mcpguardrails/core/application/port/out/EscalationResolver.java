@@ -17,7 +17,9 @@ package io.github.tikyparkinson.mcpguardrails.core.application.port.out;
 
 import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.EscalationOutcome;
+import io.github.tikyparkinson.mcpguardrails.core.domain.PendingDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
+import java.util.Optional;
 
 /**
  * SPI deciding what actually happens when the chain resolves {@code Escalate}.
@@ -30,11 +32,19 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
  * combiner keeps the first {@code Escalate} it finds, so no guardrail running afterwards could turn
  * an approval into {@code Allow} even if it wanted to.
  *
- * <p>Called synchronously on the MCP call thread: an implementation that waits for a human holds
- * that thread meanwhile, and it is the implementation's job to bound how long.
+ * <p>The synchronous MCP adapter calls {@link #resolve} on the call thread. The asynchronous
+ * adapter calls it on a dedicated worker when {@link #resolveAsync} returns empty. Implementations
+ * must bound a blocking wait and take caller identity from the supplied invocation context, since
+ * thread-local state may differ on the worker.
  */
 public interface EscalationResolver {
 
   /** Resolves the escalation. Never returns null. */
   EscalationOutcome resolve(ToolInvocationContext context, ChainVerdict verdict);
+
+  /** Admits and starts a nonblocking wait, or leaves the legacy synchronous path available. */
+  default Optional<PendingDecision<EscalationOutcome>> resolveAsync(
+      ToolInvocationContext context, ChainVerdict verdict) {
+    return Optional.empty();
+  }
 }

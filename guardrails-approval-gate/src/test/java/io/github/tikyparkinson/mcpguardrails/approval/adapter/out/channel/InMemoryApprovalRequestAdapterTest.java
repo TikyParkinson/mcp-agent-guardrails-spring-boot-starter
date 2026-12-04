@@ -17,6 +17,7 @@ package io.github.tikyparkinson.mcpguardrails.approval.adapter.out.channel;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -30,6 +31,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -43,6 +46,44 @@ class InMemoryApprovalRequestAdapterTest {
   private static final Duration SHORT_WAIT = Duration.ofMillis(200);
   private static final Duration LONG_WAIT = Duration.ofSeconds(10);
   private static final String AGENT = "agent-1";
+
+  @Test
+  void shouldReturnNoDecisionWhenAsyncRequestIsMissing() throws Exception {
+    var adapter = new InMemoryApprovalRequestAdapter(1, 1);
+    var absent = adapter.awaitDecisionAsync(ApprovalId.newId(), SHORT_WAIT);
+    assertTrue(absent.result().toCompletableFuture().get(5, TimeUnit.SECONDS).isEmpty());
+    absent.onCancel().run();
+  }
+
+  @Test
+  void shouldReleaseAsyncAdmissionWhenTheWaitIsCancelled() {
+    var adapter = new InMemoryApprovalRequestAdapter(1, 1);
+    var request = requestFrom(AGENT);
+    assertTrue(adapter.submit(request));
+
+    var pending = adapter.awaitDecisionAsync(request.id(), LONG_WAIT);
+    pending.onCancel().run();
+
+    var cancelled = pending.result().toCompletableFuture();
+    var failure = assertThrows(CompletionException.class, cancelled::join);
+    assertInstanceOf(CancellationException.class, failure.getCause());
+    assertTrue(adapter.pending().isEmpty());
+    assertTrue(adapter.submit(requestFrom(AGENT)));
+  }
+
+  @Test
+  void shouldReleaseAsyncAdmissionWhenDeadlineCannotBeScheduled() {
+    var adapter = new InMemoryApprovalRequestAdapter(1, 1);
+    var request = requestFrom(AGENT);
+    assertTrue(adapter.submit(request));
+
+    var approvalId = request.id();
+    var timeout = Duration.ofSeconds(Long.MAX_VALUE);
+    assertThrows(ArithmeticException.class, () -> adapter.awaitDecisionAsync(approvalId, timeout));
+
+    assertTrue(adapter.pending().isEmpty());
+    assertTrue(adapter.submit(requestFrom(AGENT)));
+  }
 
   @Test
   void shouldAdmitRequestsUpToTheGlobalQuota() {

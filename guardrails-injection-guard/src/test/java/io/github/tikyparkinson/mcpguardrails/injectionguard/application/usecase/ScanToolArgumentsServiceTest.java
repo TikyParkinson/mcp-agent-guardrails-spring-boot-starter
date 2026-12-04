@@ -45,7 +45,7 @@ class ScanToolArgumentsServiceTest {
 
     // then
     assertEquals(
-        List.of(new ScanResult.Finding("evil", InjectionSeverity.MALICIOUS, "q")),
+        List.of(new ScanResult.Finding("evil", InjectionSeverity.MALICIOUS, "{value#0}")),
         result.findings());
   }
 

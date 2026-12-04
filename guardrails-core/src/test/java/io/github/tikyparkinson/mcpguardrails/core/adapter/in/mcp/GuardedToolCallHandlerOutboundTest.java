@@ -17,14 +17,22 @@ package io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolInvocationUseCase;
 import io.github.tikyparkinson.mcpguardrails.core.application.port.in.EvaluateToolResultUseCase;
+import io.github.tikyparkinson.mcpguardrails.core.application.usecase.ResultGuardrailChain;
 import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Block;
@@ -34,6 +42,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.PassThrough;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Redact;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -42,11 +51,16 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /** Covers the outbound half of the handler: what happens to the result after the tool ran. */
 class GuardedToolCallHandlerOutboundTest {
@@ -219,11 +233,15 @@ class GuardedToolCallHandlerOutboundTest {
   }
 
   @Test
-  void shouldExposeEmptyStructuredContentWhenResultHasNone() {
+  void shouldExposeNonMapStructuredContentAndMetadataForInspection() {
     // given: structuredContent is optional and may be of any type
     AtomicReference<ToolResultContext> seen = new AtomicReference<>();
     McpSchema.CallToolResult original =
-        new McpSchema.CallToolResult(List.of(), null, "not a map", null);
+        new McpSchema.CallToolResult(
+            List.of(new McpSchema.TextContent(null, "body", Map.of("trace", "entry"))),
+            null,
+            List.of("item"),
+            Map.of("trace", "result"));
     GuardedToolCallHandler handler =
         handler(
             (ex, req) -> original,
@@ -236,13 +254,46 @@ class GuardedToolCallHandlerOutboundTest {
     handler.apply(exchange, REQUEST);
 
     // then
-    assertEquals(Map.of(), seen.get().structuredContent());
+    assertEquals(
+        Map.of(
+            "$mcp",
+            Map.of(
+                "structuredValue", List.of("item"),
+                "resultMeta", Map.of("trace", "result"),
+                "contentFields", List.of(Map.of("meta", Map.of("trace", "entry"))))),
+        seen.get().structuredContent());
     assertFalse(seen.get().error());
   }
 
   @Test
-  void shouldSkipNullStructuredValuesWhenBuildingContext() {
-    // given: null values carry no secret and would break the immutable copy
+  void shouldKeepStructuredFieldsWhenAddingMetadataToTheInspection() {
+    AtomicReference<ToolResultContext> seen = new AtomicReference<>();
+    McpSchema.CallToolResult original =
+        new McpSchema.CallToolResult(
+            List.of(),
+            false,
+            Map.of("$mcp", "original", "$mcp0", "also original"),
+            Map.of("trace", "marker"));
+    GuardedToolCallHandler handler =
+        handler(
+            (ex, req) -> original,
+            context -> {
+              seen.set(context);
+              return new ResultVerdict(new PassThrough(), List.of());
+            });
+
+    assertSame(original, handler.apply(exchange, REQUEST));
+    assertEquals(
+        Map.of(
+            "$mcp", "original",
+            "$mcp0", "also original",
+            "$mcp1", Map.of("resultMeta", Map.of("trace", "marker"))),
+        seen.get().structuredContent());
+  }
+
+  @Test
+  void shouldPreserveNamesOfStructuredFieldsWithNullValuesForInspection() {
+    // A null value cannot be copied into the map, but its field name still needs inspection.
     AtomicReference<ToolResultContext> seen = new AtomicReference<>();
     Map<String, Object> structured = new java.util.HashMap<>();
     structured.put("present", "value");
@@ -261,7 +312,92 @@ class GuardedToolCallHandlerOutboundTest {
     handler.apply(exchange, REQUEST);
 
     // then
-    assertEquals(Map.of("present", "value"), seen.get().structuredContent());
+    assertEquals(
+        Map.of("present", "value", "$mcp", Map.of("nullValueKeys", List.of("absent"))),
+        seen.get().structuredContent());
+  }
+
+  @Test
+  void shouldExposeResourceLinkAndAudioDescriptorsForInspection() {
+    var annotations = new McpSchema.Annotations(List.of(), null, "2026-07-26T10:00:00Z");
+    var link =
+        new McpSchema.ResourceLink(
+            "guide",
+            "Guide",
+            "file:///guide.txt",
+            "Documentation",
+            "text/plain",
+            null,
+            annotations,
+            Map.of("source", "example"));
+    var audio = new McpSchema.AudioContent(null, "AA==", "audio/wav");
+    McpSchema.Content extension = () -> Map.of("trace", "extension");
+
+    ToolResultContext context = inspectContents(List.of(link, audio, extension));
+
+    assertEquals(List.of(), context.textContents());
+    assertEquals(
+        Map.of(
+            "$mcp",
+            Map.of(
+                "contentFields",
+                List.of(
+                    Map.of(
+                        "meta", Map.of("source", "example"),
+                        "lastModified", "2026-07-26T10:00:00Z",
+                        "uri", "file:///guide.txt",
+                        "name", "guide",
+                        "title", "Guide",
+                        "description", "Documentation",
+                        "mimeType", "text/plain"),
+                    Map.of("mimeType", "audio/wav"),
+                    Map.of("meta", Map.of("trace", "extension"))))),
+        context.structuredContent());
+  }
+
+  @ParameterizedTest
+  @MethodSource("blobInspectionCases")
+  void shouldDistinguishIncompleteTextInspectionFromOrdinaryResources(
+      String mimeType, String blob, List<String> expectedText, boolean incomplete) {
+    var resource =
+        new McpSchema.EmbeddedResource(
+            null, new McpSchema.BlobResourceContents("file:///example", mimeType, blob));
+
+    ToolResultContext context = inspectContents(List.of(resource));
+
+    assertEquals(expectedText, context.textContents());
+    var supplemental = assertInstanceOf(Map.class, context.structuredContent().get("$mcp"));
+    var contentFields = assertInstanceOf(List.class, supplemental.get("contentFields"));
+    var fields = assertInstanceOf(Map.class, contentFields.getFirst());
+    assertEquals(incomplete, fields.containsKey("uninspectedTextResource"));
+  }
+
+  private static Stream<Arguments> blobInspectionCases() {
+    return Stream.of(
+        Arguments.of("Text/Plain; charset=utf-8", "AA==", List.of(), true),
+        Arguments.of("application/json", "AA==", List.of(), true),
+        Arguments.of("application/xml", "AA==", List.of(), true),
+        Arguments.of("application/problem+json", "AA==", List.of(), true),
+        Arguments.of("application/atom+xml", "AA==", List.of(), true),
+        Arguments.of("image/png", "AA==", List.of(), false),
+        Arguments.of(null, "AA==", List.of(), false),
+        Arguments.of("text/plain", "a".repeat(65 * 1024), List.of(), true),
+        Arguments.of("text/plain", " ", List.of(), false),
+        Arguments.of("text/plain", "SGVsbG8=", List.of("Hello"), false));
+  }
+
+  private ToolResultContext inspectContents(List<McpSchema.Content> contents) {
+    var observed = new AtomicReference<ToolResultContext>();
+    var original = new McpSchema.CallToolResult(contents, false, null, null);
+    var tool =
+        handler(
+            (serverExchange, request) -> original,
+            context -> {
+              observed.set(context);
+              return new ResultVerdict(new PassThrough(), List.of());
+            });
+    assertSame(original, tool.apply(exchange, REQUEST));
+    return observed.get();
   }
 
   @Test
@@ -492,6 +628,115 @@ class GuardedToolCallHandlerOutboundTest {
 
     // when / then
     assertSame(expected, handler.apply(exchange, requestWithNull));
+  }
+
+  @Test
+  void shouldSkipProjectionWhenOutboundChainIsEmpty() {
+    var original = McpSchema.CallToolResult.builder().addTextContent("a".repeat(1_048_577)).build();
+    var handler =
+        handler((serverExchange, request) -> original, new ResultGuardrailChain(List.of()));
+    assertSame(original, handler.apply(exchange, REQUEST));
+  }
+
+  @Test
+  void shouldBlockAnOversizedResultWithTheDefaultProjectionObserver() {
+    var original = McpSchema.CallToolResult.builder().addTextContent("a".repeat(1_048_577)).build();
+    var handler = handler((serverExchange, request) -> original, deciding(new PassThrough()));
+
+    assertTrue(handler.apply(exchange, REQUEST).isError());
+  }
+
+  @Test
+  void shouldReturnAnOversizedResultWhenTheEvaluatorExcludesTheTool() {
+    var original = McpSchema.CallToolResult.builder().addTextContent("a".repeat(1_048_577)).build();
+    var inspect = mock(EvaluateToolResultUseCase.class);
+    var toolName = new ToolName(REQUEST.name());
+    when(inspect.canPassUnprojected(toolName)).thenReturn(true);
+    var handler = handler((serverExchange, request) -> original, inspect);
+
+    assertSame(original, handler.apply(exchange, REQUEST));
+    verify(inspect).isNoOp();
+    verify(inspect).canPassUnprojected(toolName);
+    verifyNoMoreInteractions(inspect);
+  }
+
+  @Test
+  void shouldReturnAnErrorWhenAnInspectionBudgetIsExceeded() {
+    List<McpSchema.Content> tooMany = Collections.nCopies(10_001, new McpSchema.TextContent("a"));
+    Object deep = "leaf";
+    for (int level = 0; level < 65; level++) {
+      deep = List.of(deep);
+    }
+    List<McpSchema.CallToolResult> originals =
+        List.of(
+            McpSchema.CallToolResult.builder().addTextContent("a".repeat(1_048_577)).build(),
+            new McpSchema.CallToolResult(tooMany, false, null, null),
+            new McpSchema.CallToolResult(List.of(), false, deep, null),
+            new McpSchema.CallToolResult(List.of(), false, Map.of(1, "field"), null));
+    for (var original : originals) {
+      var inspect = mock(EvaluateToolResultUseCase.class);
+      var handler = handler((serverExchange, request) -> original, inspect);
+      var outcome = handler.apply(exchange, REQUEST);
+      assertTrue(outcome.isError());
+      assertEquals("Tool result exceeds outbound inspection limits", textAt(outcome, 0));
+      verify(inspect).isNoOp();
+      verify(inspect).canPassUnprojected(new ToolName(REQUEST.name()));
+      verify(inspect)
+          .projectionBlocked(any(), eq("Tool result exceeds outbound inspection limits"));
+      verifyNoMoreInteractions(inspect);
+    }
+  }
+
+  @Test
+  void shouldKeepNestedMetadataDetachedAndReadOnlyWhenInspecting() {
+    var originalFields = new java.util.LinkedHashMap<String, Object>();
+    originalFields.put("number", 7);
+    originalFields.put("optional", null);
+    var originalValues = new java.util.ArrayList<>(List.of(originalFields));
+    var original =
+        new McpSchema.CallToolResult(
+            List.of(),
+            false,
+            Map.of("structured", originalValues),
+            Map.of("nested", originalValues));
+    var seen = new AtomicReference<ToolResultContext>();
+    var handler =
+        handler(
+            (serverExchange, request) -> original,
+            context -> {
+              seen.set(context);
+              return new ResultVerdict(new PassThrough(), List.of());
+            });
+
+    assertSame(original, handler.apply(exchange, REQUEST));
+    var structured = seen.get().structuredContent();
+    var values = assertInstanceOf(List.class, structured.get("structured"));
+    var fields = assertInstanceOf(Map.class, values.getFirst());
+    var supplemental = assertInstanceOf(Map.class, structured.get("$mcp"));
+    var metadata = assertInstanceOf(Map.class, supplemental.get("resultMeta"));
+    assertThrows(UnsupportedOperationException.class, supplemental::clear);
+    assertThrows(UnsupportedOperationException.class, metadata::clear);
+    assertThrows(UnsupportedOperationException.class, values::clear);
+    assertThrows(UnsupportedOperationException.class, fields::clear);
+    assertTrue(fields.containsKey("optional"));
+    originalFields.put("number", 8);
+    originalValues.clear();
+    assertEquals(7, fields.get("number"));
+    assertEquals(List.of(fields), metadata.get("nested"));
+  }
+
+  @Test
+  void shouldReturnAnErrorWhenACustomRedactionHasTheWrongSize() {
+    var original = McpSchema.CallToolResult.builder().addTextContent("marker").build();
+    var handler =
+        handler(
+            (serverExchange, request) -> original,
+            deciding(new Redact(List.of("first", "second"), "test")));
+
+    var outcome = handler.apply(exchange, REQUEST);
+
+    assertTrue(outcome.isError());
+    assertEquals("Tool result redaction does not match inspected text", textAt(outcome, 0));
   }
 
   @Test

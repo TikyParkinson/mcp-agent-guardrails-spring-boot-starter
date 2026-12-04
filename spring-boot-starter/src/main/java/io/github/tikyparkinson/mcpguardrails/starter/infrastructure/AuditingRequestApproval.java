@@ -22,9 +22,14 @@ import io.github.tikyparkinson.mcpguardrails.approval.domain.Rejected;
 import io.github.tikyparkinson.mcpguardrails.audit.application.port.in.RecordAuditEventUseCase;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEventType;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.NewAuditEvent;
+import io.github.tikyparkinson.mcpguardrails.core.domain.PendingDecision;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,14 +57,32 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
   private static final Logger LOG = LoggerFactory.getLogger(AuditingRequestApproval.class);
 
   private static final String EMITTED_BY = "approval-gate";
-
   private final RequestApprovalUseCase delegate;
   private final RecordAuditEventUseCase auditBus;
+  private final Executor humanExecutor;
+  private final Executor automaticExecutor;
+  private final Clock clock;
 
+  /**
+   * Creates a standalone decorator that publishes on the calling thread. The Starter supplies
+   * managed executors for asynchronous publication.
+   */
   public AuditingRequestApproval(
       RequestApprovalUseCase delegate, RecordAuditEventUseCase auditBus) {
+    this(delegate, auditBus, Runnable::run, Runnable::run, Clock.systemUTC());
+  }
+
+  AuditingRequestApproval(
+      RequestApprovalUseCase delegate,
+      RecordAuditEventUseCase auditBus,
+      Executor humanExecutor,
+      Executor automaticExecutor,
+      Clock clock) {
     this.delegate = Objects.requireNonNull(delegate, "delegate");
     this.auditBus = Objects.requireNonNull(auditBus, "auditBus");
+    this.humanExecutor = Objects.requireNonNull(humanExecutor, "humanExecutor");
+    this.automaticExecutor = Objects.requireNonNull(automaticExecutor, "automaticExecutor");
+    this.clock = Objects.requireNonNull(clock, "clock");
   }
 
   @Override
@@ -75,20 +98,80 @@ public final class AuditingRequestApproval implements RequestApprovalUseCase {
     return decision;
   }
 
+  @Override
+  public Optional<PendingDecision<ApprovalDecision>> requestApprovalAsync(
+      String agentId,
+      String toolName,
+      Map<String, Object> arguments,
+      String reason,
+      Instant requestedAt) {
+    return delegate
+        .requestApprovalAsync(agentId, toolName, arguments, reason, requestedAt)
+        .map(pending -> observeDecision(pending, agentId, toolName));
+  }
+
+  private PendingDecision<ApprovalDecision> observeDecision(
+      PendingDecision<ApprovalDecision> pending, String agentId, String toolName) {
+    // Consumers can cancel their wait independently of the audit of a later delegate decision.
+    var ready = new CompletableFuture<ApprovalDecision>();
+    pending
+        .result()
+        .whenComplete(
+            (decision, failure) -> {
+              if (failure == null) {
+                enqueueDecision(agentId, toolName, decision);
+                ready.complete(decision);
+              } else {
+                ready.completeExceptionally(failure);
+              }
+            });
+    return new PendingDecision<>(ready, pending.onCancel());
+  }
+
+  private void enqueueDecision(String agentId, String toolName, ApprovalDecision decision) {
+    try {
+      Instant resolvedAt = clock.instant();
+      var event = newEvent(agentId, toolName, decision);
+      Executor executor = isAutomaticRejection(decision) ? automaticExecutor : humanExecutor;
+      executor.execute(() -> publishAt(event, resolvedAt));
+    } catch (RuntimeException failure) {
+      LOG.warn("could not schedule the audit of an escalation for tool '{}'", toolName, failure);
+    }
+  }
+
+  private void publishAt(NewAuditEvent event, Instant resolvedAt) {
+    try {
+      auditBus.publishAt(event, resolvedAt);
+    } catch (RuntimeException failure) {
+      LOG.warn(
+          "could not audit the resolution of an escalation for tool '{}'",
+          event.toolName(),
+          failure);
+    }
+  }
+
   private void publish(String agentId, String toolName, ApprovalDecision decision) {
     try {
-      auditBus.publish(
-          new NewAuditEvent(
-              agentId, toolName, EMITTED_BY, AuditEventType.APPROVAL_RESOLVED, describe(decision)));
+      auditBus.publish(newEvent(agentId, toolName, decision));
     } catch (RuntimeException failure) {
       LOG.warn("could not audit the resolution of an escalation for tool '{}'", toolName, failure);
     }
   }
 
+  private static NewAuditEvent newEvent(
+      String agentId, String toolName, ApprovalDecision decision) {
+    return new NewAuditEvent(
+        agentId, toolName, EMITTED_BY, AuditEventType.APPROVAL_RESOLVED, describe(decision));
+  }
+
+  private static boolean isAutomaticRejection(ApprovalDecision decision) {
+    return decision instanceof Rejected rejected && Rejected.SYSTEM.equals(rejected.approver());
+  }
+
   private static String describe(ApprovalDecision decision) {
     return switch (decision) {
       case Approved approved -> "approved by " + approved.approver();
-      case Rejected rejected when Rejected.SYSTEM.equals(rejected.approver()) ->
+      case Rejected rejected when isAutomaticRejection(rejected) ->
           "not approved, no person involved: " + rejected.reason();
       case Rejected rejected -> "rejected by " + rejected.approver() + ": " + rejected.reason();
     };

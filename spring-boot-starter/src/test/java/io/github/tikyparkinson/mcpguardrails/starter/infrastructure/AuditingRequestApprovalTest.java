@@ -17,6 +17,7 @@ package io.github.tikyparkinson.mcpguardrails.starter.infrastructure;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -33,25 +34,37 @@ import io.github.tikyparkinson.mcpguardrails.audit.application.port.in.RecordAud
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEvent;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.AuditEventType;
 import io.github.tikyparkinson.mcpguardrails.audit.domain.NewAuditEvent;
+import io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp.AgentIdResolver;
+import io.github.tikyparkinson.mcpguardrails.core.adapter.in.mcp.GuardrailToolDecorator;
 import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ApprovedExecution;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ChainVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
+import io.github.tikyparkinson.mcpguardrails.core.domain.Redact;
 import io.github.tikyparkinson.mcpguardrails.core.domain.RejectedExecution;
+import io.github.tikyparkinson.mcpguardrails.core.domain.ResultVerdict;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
+import io.modelcontextprotocol.server.McpServerFeatures;
+import io.modelcontextprotocol.spec.McpSchema;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Mono;
 
 /**
  * Who lifted a block and when. Until this decorator existed it was nowhere in the audit log, which
@@ -195,7 +208,7 @@ class AuditingRequestApprovalTest {
     var service =
         new RequestApprovalService(channel, new ApprovalPolicy(Duration.ofSeconds(5), 2, 1, false));
     var auditTasks = new ArrayDeque<Runnable>();
-    var gate = new ApprovalGate(new AuditingRequestApproval(service, bus, auditTasks::add));
+    var gate = new ApprovalGate(new AuditingRequestApproval(service, bus, auditTasks::add, 2));
     var invocation =
         new ToolInvocationContext(
             new AgentId("reviewer"), new ToolName("publish"), WHEN, Map.of(), Map.of());
@@ -234,7 +247,7 @@ class AuditingRequestApprovalTest {
   }
 
   @Test
-  void shouldReturnTheAsyncDecisionWhenAuditSchedulingFails() throws Exception {
+  void shouldFailClosedAndReleaseCapacityWhenAuditSchedulingFails() throws Exception {
     var channel = new InMemoryApprovalRequestAdapter(1, 1);
     var service =
         new RequestApprovalService(channel, new ApprovalPolicy(Duration.ofSeconds(5), 1, 1, false));
@@ -244,13 +257,133 @@ class AuditingRequestApprovalTest {
             bus,
             task -> {
               throw new RejectedExecutionException("test executor closed");
-            });
+            },
+            1);
     var pending =
         decorator.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
     var decision = new Approved("approver");
     assertTrue(service.resolve(service.pendingApprovals().getFirst().id(), decision));
-    assertSame(decision, pending.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+    var rejected =
+        assertInstanceOf(
+            Rejected.class, pending.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+    assertEquals("approval audit is unavailable", rejected.reason());
     assertTrue(bus.events.isEmpty());
+    var next =
+        decorator.requestApprovalAsync("agent", "tool", Map.of(), "review", WHEN).orElseThrow();
+    assertEquals(1, service.pendingApprovals().size());
+    next.onCancel().run();
+  }
+
+  @Test
+  void shouldKeepAnAdmittedAuditInTheQueueUntilItIsPublished() {
+    var service =
+        new RequestApprovalService(
+            new InMemoryApprovalRequestAdapter(2, 1),
+            new ApprovalPolicy(Duration.ofSeconds(5), 2, 1, false));
+    var auditTasks = new ArrayDeque<Runnable>();
+    var auditor = new AuditingRequestApproval(service, bus, auditTasks::add, 1);
+
+    var first = auditor.requestApprovalAsync("one", "tool", Map.of(), "review", WHEN).orElseThrow();
+    assertTrue(
+        service.resolve(service.pendingApprovals().getFirst().id(), new Approved("reviewer")));
+    assertEquals(new Approved("reviewer"), first.result().toCompletableFuture().join());
+    assertEquals(1, auditTasks.size());
+    assertTrue(bus.events.isEmpty());
+
+    var full = auditor.requestApprovalAsync("two", "tool", Map.of(), "review", WHEN).orElseThrow();
+    var refusal = assertInstanceOf(Rejected.class, full.result().toCompletableFuture().join());
+    assertEquals("approval audit capacity is full", refusal.reason());
+    assertTrue(service.pendingApprovals().isEmpty());
+
+    auditTasks.removeFirst().run();
+    assertEquals(
+        List.of("approved by reviewer"), bus.events.stream().map(NewAuditEvent::detail).toList());
+    var next = auditor.requestApprovalAsync("two", "tool", Map.of(), "review", WHEN).orElseThrow();
+    assertEquals(1, service.pendingApprovals().size());
+    next.onCancel().run();
+  }
+
+  @Test
+  void shouldReturnApprovalWhileToolAndAuditAreStillPending() throws Exception {
+    var service =
+        new RequestApprovalService(
+            new InMemoryApprovalRequestAdapter(1, 1),
+            new ApprovalPolicy(Duration.ofSeconds(5), 1, 1, false));
+    var auditTasks = new LinkedBlockingQueue<Runnable>();
+    var gate = new ApprovalGate(new AuditingRequestApproval(service, bus, auditTasks::add, 1));
+    var toolThread = new CompletableFuture<Thread>();
+    var allowToolToReturn = new CompletableFuture<Void>();
+    var tool =
+        McpServerFeatures.AsyncToolSpecification.builder()
+            .tool(McpSchema.Tool.builder("publish").build())
+            .callHandler(
+                (exchange, request) -> {
+                  toolThread.complete(Thread.currentThread());
+                  allowToolToReturn.orTimeout(10, TimeUnit.SECONDS).join();
+                  return Mono.just(
+                      McpSchema.CallToolResult.builder().addTextContent(SECRET).build());
+                })
+            .build();
+    var decorated =
+        GuardrailToolDecorator.decorateAsync(
+            tool,
+            context -> new ChainVerdict(new Escalate("review"), List.of()),
+            context -> new ResultVerdict(new Redact(List.of("filtered"), "test"), List.of()),
+            AgentIdResolver.clientInfoName(),
+            Clock.fixed(WHEN, ZoneOffset.UTC),
+            gate);
+
+    var result =
+        decorated
+            .callHandler()
+            .apply(null, new McpSchema.CallToolRequest("publish", Map.of("text", SECRET)))
+            .toFuture();
+    var request = service.pendingApprovals().getFirst();
+    var resolution =
+        new FutureTask<>(() -> service.resolve(request.id(), new Approved("approver")));
+    var approverThread = Thread.startVirtualThread(resolution);
+    try {
+      assertTrue(resolution.get(5, TimeUnit.SECONDS));
+      assertNotSame(approverThread, toolThread.get(5, TimeUnit.SECONDS));
+      assertEquals(1, auditTasks.size());
+      assertTrue(bus.events.isEmpty());
+    } finally {
+      allowToolToReturn.complete(null);
+    }
+
+    var response = result.get(5, TimeUnit.SECONDS);
+    assertEquals(
+        "filtered",
+        assertInstanceOf(McpSchema.TextContent.class, response.content().getFirst()).text());
+    auditTasks.remove().run();
+    var event = bus.events.getFirst();
+    assertEquals(1, bus.events.size());
+    assertEquals(AuditEventType.APPROVAL_RESOLVED, event.type());
+    assertEquals("approved by approver", event.detail());
+  }
+
+  @Test
+  void shouldReleaseReservationsForUnsupportedOrFailingAsyncDelegates() {
+    var fallbackAuditor =
+        new AuditingRequestApproval(
+            (agent, tool, args, reason, date) -> new Approved("reviewer"), bus, Runnable::run, 1);
+    assertTrue(
+        fallbackAuditor.requestApprovalAsync("one", "tool", Map.of(), "review", WHEN).isEmpty());
+    assertTrue(
+        fallbackAuditor.requestApprovalAsync("one", "tool", Map.of(), "review", WHEN).isEmpty());
+
+    var service =
+        new RequestApprovalService(
+            new InMemoryApprovalRequestAdapter(1, 1),
+            new ApprovalPolicy(Duration.ofSeconds(5), 1, 1, false));
+    var auditor = new AuditingRequestApproval(service, bus, Runnable::run, 1);
+    Map<String, Object> args = Map.of();
+    assertThrows(
+        NullPointerException.class,
+        () -> auditor.requestApprovalAsync(null, "tool", args, "review", WHEN));
+    var valid = auditor.requestApprovalAsync("one", "tool", args, "review", WHEN).orElseThrow();
+    assertEquals(1, service.pendingApprovals().size());
+    valid.onCancel().run();
   }
 
   private void resolveWith(ApprovalDecision decision) {

@@ -14,3 +14,8 @@ rejects the tool invocation.
 
 The in-memory approval channel is the first consumer. The synchronous MCP adapter still calls
 `resolve` and keeps the existing behavior.
+
+After an approval, the adapter hands off the tool to a separate bounded executor with 20 slots
+per tool and no queue. This keeps tool startup and synchronous result filtering off the thread
+that completed the approval. Unavailable execution capacity returns an MCP error before invoking
+the delegate. Rejected decisions return directly without scheduling tool work.

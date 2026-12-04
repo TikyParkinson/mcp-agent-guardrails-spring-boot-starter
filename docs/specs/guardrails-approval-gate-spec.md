@@ -398,6 +398,13 @@ pendientes y arma el mismo plazo que la ruta síncrona. Aprobar, rechazar, vence
 cancelar la espera o fallar al programar el plazo libera su plaza una sola vez. Las decisiones
 inmediatas de saturación no pasan por un planificador de trabajo bloqueante.
 
-El Starter programa la auditoría asíncrona en un ejecutor dedicado con 20 plazas y sin cola.
-Un sumidero lento o un fallo de programación no retrasa la entrega de la decisión. Una espera cancelada no se registra como un
-vencimiento. Cada herramienta con un puerto personalizado bloqueante usa un ejecutor de 20 plazas sin cola. Al agotarse las plazas, la invocación se rechaza.
+El Starter reserva una plaza de auditoría antes de admitir una solicitud asíncrona. Las 40 plazas
+cubren las decisiones pendientes y los eventos en cola o en publicación. Hasta 20 trabajadores
+procesan la cola. Si no queda capacidad, la solicitud se rechaza antes de presentarla al
+aprobador. Si la programación falla tras una decisión, se deniega la ejecución. La entrega de
+una decisión encolada no espera a que el almacén persista el evento. Ante cancelación sin
+decisión, la reserva se libera sin registrar un vencimiento. Los fallos del almacén se registran
+y la cola en memoria se pierde al reiniciar el proceso.
+
+Cada herramienta con un puerto personalizado bloqueante usa un ejecutor de 20 plazas sin cola.
+Al agotarse las plazas, la invocación se rechaza.

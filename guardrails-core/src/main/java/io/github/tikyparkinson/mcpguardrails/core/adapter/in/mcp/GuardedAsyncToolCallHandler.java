@@ -32,6 +32,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 import java.time.Clock;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -49,17 +50,20 @@ public final class GuardedAsyncToolCallHandler
     implements BiFunction<
         McpAsyncServerExchange, McpSchema.CallToolRequest, Mono<McpSchema.CallToolResult>> {
 
-  private static final int MAX_LEGACY_APPROVAL_WAITS = 20;
-  // Direct hand-off lets legacy resolvers start promptly or reject, without an admission queue.
-  private final Scheduler legacyApprovalScheduler =
-      Schedulers.fromExecutorService(
-          new ThreadPoolExecutor(
-              0,
-              MAX_LEGACY_APPROVAL_WAITS,
-              30,
-              TimeUnit.SECONDS,
-              new SynchronousQueue<>(),
-              Thread.ofVirtual().name("mcp-legacy-approval-", 0).factory()));
+  private static final int MAX_WORKERS_PER_TOOL = 20;
+  private final Scheduler legacyApprovalScheduler = directHandoff("mcp-legacy-approval-");
+  private final Scheduler approvedToolScheduler;
+
+  private static Scheduler directHandoff(String threadPrefix) {
+    return Schedulers.fromExecutorService(
+        new ThreadPoolExecutor(
+            0,
+            MAX_WORKERS_PER_TOOL,
+            30,
+            TimeUnit.SECONDS,
+            new SynchronousQueue<>(),
+            Thread.ofVirtual().name(threadPrefix, 0).factory()));
+  }
 
   private final BiFunction<
           McpAsyncServerExchange, McpSchema.CallToolRequest, Mono<McpSchema.CallToolResult>>
@@ -78,6 +82,27 @@ public final class GuardedAsyncToolCallHandler
       AgentIdResolver agentIdResolver,
       Clock clock,
       EscalationResolver escalationResolver) {
+    this(
+        delegate,
+        useCase,
+        resultUseCase,
+        agentIdResolver,
+        clock,
+        escalationResolver,
+        directHandoff("mcp-approved-tool-"));
+  }
+
+  GuardedAsyncToolCallHandler(
+      BiFunction<McpAsyncServerExchange, McpSchema.CallToolRequest, Mono<McpSchema.CallToolResult>>
+          delegate,
+      EvaluateToolInvocationUseCase useCase,
+      EvaluateToolResultUseCase resultUseCase,
+      AgentIdResolver agentIdResolver,
+      Clock clock,
+      EscalationResolver escalationResolver,
+      Scheduler approvedToolScheduler) {
+    this.approvedToolScheduler =
+        Objects.requireNonNull(approvedToolScheduler, "approvedToolScheduler");
     this.delegate = Objects.requireNonNull(delegate, "delegate");
     this.useCase = Objects.requireNonNull(useCase, "useCase");
     this.resultUseCase = Objects.requireNonNull(resultUseCase, "resultUseCase");
@@ -124,6 +149,7 @@ public final class GuardedAsyncToolCallHandler
                 Mono.just(
                     new RejectedExecution(
                         "approval resolver failed: " + failure.getClass().getSimpleName())))
+        .flatMap(this::handoffApprovedOutcome)
         .flatMap(
             outcome ->
                 switch (outcome) {
@@ -132,6 +158,19 @@ public final class GuardedAsyncToolCallHandler
                       Mono.just(
                           GuardedToolCallHandler.errorResult("Tool call not approved: " + why));
                 });
+  }
+
+  private Mono<EscalationOutcome> handoffApprovedOutcome(EscalationOutcome outcome) {
+    Mono<EscalationOutcome> signal = Mono.just(outcome);
+    if (outcome instanceof ApprovedExecution) {
+      // The completion stage may signal inline on the approver's thread.
+      return signal
+          .subscribeOn(approvedToolScheduler)
+          .onErrorReturn(
+              RejectedExecutionException.class,
+              new RejectedExecution("approved tool executor is unavailable"));
+    }
+    return signal;
   }
 
   private Mono<EscalationOutcome> approvalOutcome(

@@ -227,9 +227,13 @@ class GuardedAsyncToolCallHandlerTest {
     int workerLimit = 20;
     var entered = new CountDownLatch(workerLimit);
     var finish = new CountDownLatch(1);
+    var delegateCalls = new AtomicInteger();
     var handler =
         new GuardedAsyncToolCallHandler(
-            (ex, req) -> Mono.just(okResult("should not run")),
+            (ex, req) -> {
+              delegateCalls.incrementAndGet();
+              return Mono.just(okResult("should not run"));
+            },
             ctx -> new ChainVerdict(new Escalate("review"), List.of()),
             PASS_THROUGH,
             AgentIdResolver.clientInfoName(),
@@ -253,12 +257,104 @@ class GuardedAsyncToolCallHandlerTest {
       var rejected = handler.apply(null, request).block(java.time.Duration.ofSeconds(2));
       assertTrue(rejected.isError());
       assertTrue(firstText(rejected).contains("Tool call not approved"));
+      assertEquals(0, delegateCalls.get());
     } finally {
       finish.countDown();
       for (var call : pending) {
         call.get(5, TimeUnit.SECONDS);
       }
     }
+    assertEquals(0, delegateCalls.get());
+  }
+
+  @Test
+  void shouldAcknowledgeApprovalBeforeTheToolFinishes() throws Exception {
+    var decision = new CompletableFuture<EscalationOutcome>();
+    var delegateThread = new CompletableFuture<Thread>();
+    var finish = new CompletableFuture<Void>();
+    var acknowledged = new CountDownLatch(1);
+    var handler =
+        new GuardedAsyncToolCallHandler(
+            (ex, req) -> {
+              delegateThread.complete(Thread.currentThread());
+              finish.join();
+              return Mono.just(okResult("original"));
+            },
+            ctx -> new ChainVerdict(new Escalate("review"), List.of()),
+            ctx -> new ResultVerdict(new Redact(List.of("filtered"), "test"), List.of()),
+            AgentIdResolver.clientInfoName(),
+            FIXED_CLOCK,
+            asyncResolver(decision));
+    var request = new McpSchema.CallToolRequest("send", Map.of());
+    var result = handler.apply(null, request).toFuture();
+    var approver =
+        Thread.ofVirtual()
+            .start(
+                () -> {
+                  decision.complete(new ApprovedExecution("reviewer"));
+                  acknowledged.countDown();
+                });
+    try {
+      assertTrue(acknowledged.await(5, TimeUnit.SECONDS));
+      assertNotSame(approver, delegateThread.get(5, TimeUnit.SECONDS));
+      assertFalse(result.isDone());
+    } finally {
+      finish.complete(null);
+    }
+    assertEquals("filtered", firstText(result.get(5, TimeUnit.SECONDS)));
+  }
+
+  @Test
+  void shouldRejectWithoutInvokingToolWhenApprovalHandoffIsUnavailable() {
+    var scheduler = Schedulers.newSingle("closed-approved-tool-test");
+    scheduler.dispose();
+    var delegateCalls = new AtomicInteger();
+    var decision =
+        CompletableFuture.<EscalationOutcome>completedFuture(new ApprovedExecution("reviewer"));
+    var handler = approvedHandoffHandler(delegateCalls, decision, scheduler);
+    var result = handler.apply(null, new McpSchema.CallToolRequest("send", Map.of())).block();
+    assertTrue(result.isError());
+    assertTrue(firstText(result).contains("approved tool executor is unavailable"));
+    assertEquals(0, delegateCalls.get());
+  }
+
+  @Test
+  void shouldCancelAnApprovalHandoffBeforeTheToolStarts() {
+    var tasks = new java.util.ArrayDeque<Runnable>();
+    var scheduler = Schedulers.fromExecutor(tasks::add);
+    var decision = new CompletableFuture<EscalationOutcome>();
+    var delegateCalls = new AtomicInteger();
+    var handler = approvedHandoffHandler(delegateCalls, decision, scheduler);
+    var subscription =
+        handler.apply(null, new McpSchema.CallToolRequest("send", Map.of())).subscribe();
+    decision.complete(new ApprovedExecution("reviewer"));
+    subscription.dispose();
+    tasks.removeFirst().run();
+    assertEquals(0, delegateCalls.get());
+  }
+
+  private static GuardedAsyncToolCallHandler approvedHandoffHandler(
+      AtomicInteger delegateCalls,
+      CompletableFuture<EscalationOutcome> decision,
+      reactor.core.scheduler.Scheduler scheduler) {
+    return new GuardedAsyncToolCallHandler(
+        (ex, req) -> {
+          delegateCalls.incrementAndGet();
+          return Mono.just(okResult("approved"));
+        },
+        ctx -> new ChainVerdict(new Escalate("review"), List.of()),
+        PASS_THROUGH,
+        AgentIdResolver.clientInfoName(),
+        FIXED_CLOCK,
+        asyncResolver(decision),
+        scheduler);
+  }
+
+  private static EscalationResolver asyncResolver(CompletableFuture<EscalationOutcome> decision) {
+    var resolver = mock(EscalationResolver.class);
+    when(resolver.resolveAsync(any(), any()))
+        .thenReturn(Optional.of(new PendingDecision<>(decision, () -> {})));
+    return resolver;
   }
 
   @Test

@@ -69,6 +69,42 @@ class ResultScannerTest {
   }
 
   @Test
+  void shouldRetainStrongestDuplicateRuleMatchAcrossTextRepresentations() {
+    List<InjectionRule> rules =
+        List.of(
+            InjectionRule.of("shared", "sample", InjectionSeverity.SUSPICIOUS),
+            InjectionRule.of("shared", "restricted", InjectionSeverity.MALICIOUS));
+    String decoded =
+        Base64.getEncoder().encodeToString("sample restricted".getBytes(StandardCharsets.UTF_8));
+    String encodedSample =
+        Base64.getEncoder().encodeToString("sample document".getBytes(StandardCharsets.UTF_8));
+
+    ResultScanResult result =
+        ResultScanner.scan(
+            List.of(
+                "sample restricted",
+                "sample restr<b>icted</b>",
+                encodedSample + " " + decoded,
+                "sample"),
+            Map.of(),
+            rules,
+            ScanBudget.defaults());
+
+    assertEquals(
+        List.of(
+            List.of(
+                new ScanResult.Finding("shared", InjectionSeverity.MALICIOUS, "result.text[0]")),
+            List.of(
+                new ScanResult.Finding("shared", InjectionSeverity.MALICIOUS, "result.text[1]")),
+            List.of(
+                new ScanResult.Finding(
+                    "shared", InjectionSeverity.MALICIOUS, "result.text[2](base64)")),
+            List.of(
+                new ScanResult.Finding("shared", InjectionSeverity.SUSPICIOUS, "result.text[3]"))),
+        result.findingsPerText());
+  }
+
+  @Test
   void shouldKeepNonMarkupAngleBracketsAndUnclosedOrOversizedTagsSafe() {
     // given: ordinary comparisons, unclosed comment, unclosed tag, oversized tag, trailing '<'
     String text =

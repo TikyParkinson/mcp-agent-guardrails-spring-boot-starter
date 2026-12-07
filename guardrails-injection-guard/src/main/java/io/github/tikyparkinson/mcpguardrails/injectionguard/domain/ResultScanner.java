@@ -22,12 +22,11 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,7 +36,8 @@ import java.util.regex.Pattern;
  * <p>Each text item is evaluated after Unicode normalization ({@link TextNormalizer}), after
  * stripping inline HTML comments and tags that could split injection keywords, and after single-hop
  * decoding of embedded Base64 / Base64URL spans. Structured content is walked through {@link
- * ArgumentScanner} within the remaining {@link ScanBudget}.
+ * ArgumentScanner} within the remaining {@link ScanBudget}. Text findings retain the highest
+ * matching severity per rule ID and path.
  */
 public final class ResultScanner {
 
@@ -102,17 +102,17 @@ public final class ResultScanner {
 
   private static List<ScanResult.Finding> scanText(
       String text, String path, List<InjectionRule> rules) {
-    List<ScanResult.Finding> findings = new ArrayList<>();
-    Set<String> matchedRuleIds = new HashSet<>();
+    Map<String, ScanResult.Finding> matches = new LinkedHashMap<>();
     String normalized = TextNormalizer.normalize(text);
-    collectMatches(normalized, path, rules, matchedRuleIds, findings);
+    collectMatches(normalized, path, rules, matches);
 
     if (normalized.indexOf('<') >= 0) {
       String stripped = stripHtmlMarkup(normalized);
-      collectMatches(stripped, path, rules, matchedRuleIds, findings);
+      collectMatches(stripped, path, rules, matches);
     }
 
-    scanEmbeddedBase64(text, path + "(base64)", rules, findings);
+    List<ScanResult.Finding> findings = new ArrayList<>(matches.values());
+    findings.addAll(scanEmbeddedBase64(text, path + "(base64)", rules).values());
     return findings;
   }
 
@@ -120,22 +120,21 @@ public final class ResultScanner {
       String candidate,
       String path,
       List<InjectionRule> rules,
-      Set<String> seenRuleIds,
-      List<ScanResult.Finding> sink) {
+      Map<String, ScanResult.Finding> matches) {
     for (InjectionRule rule : rules) {
-      if (seenRuleIds.contains(rule.id())) {
+      ScanResult.Finding previous = matches.get(rule.id());
+      if (previous != null && previous.severity().compareTo(rule.severity()) >= 0) {
         continue;
       }
       if (rule.matches(candidate)) {
-        seenRuleIds.add(rule.id());
-        sink.add(new ScanResult.Finding(rule.id(), rule.severity(), path));
+        matches.put(rule.id(), new ScanResult.Finding(rule.id(), rule.severity(), path));
       }
     }
   }
 
-  private static void scanEmbeddedBase64(
-      String text, String path, List<InjectionRule> rules, List<ScanResult.Finding> sink) {
-    Set<String> seenDecodedRules = new HashSet<>();
+  private static Map<String, ScanResult.Finding> scanEmbeddedBase64(
+      String text, String path, List<InjectionRule> rules) {
+    Map<String, ScanResult.Finding> matches = new LinkedHashMap<>();
     Matcher matcher = BASE64_SPAN.matcher(text);
     int inspected = 0;
     while (inspected < MAX_BASE64_SPANS && matcher.find()) {
@@ -143,9 +142,10 @@ public final class ResultScanner {
       Optional<String> decoded = decodePrintableBase64(matcher.group(1));
       if (decoded.isPresent()) {
         String normalized = TextNormalizer.normalize(decoded.get());
-        collectMatches(normalized, path, rules, seenDecodedRules, sink);
+        collectMatches(normalized, path, rules, matches);
       }
     }
+    return matches;
   }
 
   private static Optional<String> decodePrintableBase64(String token) {

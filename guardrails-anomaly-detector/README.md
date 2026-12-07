@@ -6,12 +6,12 @@ but has clearly stopped behaving like itself — stuck retrying the same call fo
 across tools it never touched before. That is what this module watches: the shape of an agent's
 recent history rather than the call in front of it.
 
-The verdict is only ever allow or **escalate**, never deny. No auto-configuration here yet — the
+The heuristics only ever allow or **escalate**. No auto-configuration here yet — the
 `spring-boot-starter` integration ships separately.
 
 ## How it works
 
-Every invocation is recorded, then the agent's behaviour over the configured window — one minute
+Once the arguments have been fingerprinted, the invocation is recorded, then the agent's behaviour over the configured window — one minute
 by default — is analysed by two independent heuristics, plain counting rules with no model and no
 training:
 
@@ -27,7 +27,7 @@ training:
 Both firing produces one escalation naming both signals. Runs at order `80`, after
 `egress-control` (70) and before `ratelimit` (100).
 
-**Why never deny.** A legitimate retry with backoff reaches the repetition threshold exactly as a
+**Why anomalies escalate.** A legitimate retry with backoff reaches the repetition threshold exactly as a
 runaway loop does. Blocking on a threshold heuristic produces incidents nobody can reproduce; an
 escalation puts a human in front of the same evidence. This is the difference from
 `egress-control`, where a destination off the allowlist breaks an explicit rule the operator wrote.
@@ -98,6 +98,10 @@ a value whose `toString()` is the inherited identity form renders differently pe
 hides a real repetition. JSON-decoded arguments never hit the second case; arbitrary objects
 passed straight into the port do. Both are tolerable only because the verdict escalates rather
 than blocks — revisit them first if that ever changes.
+
+Canonicalization allows up to 10,000 visits (map entries and values) and 1,048,576 UTF-16 code
+units of output. It rejects cycles it encounters and collections used as map keys. On failure,
+the chain denies the invocation before the tool runs and the detector writes no history record.
 
 Above all, these are counting rules over recent behaviour, not proof of an attack. They are meant
 to put a human in front of an agent that stopped behaving like itself, and they belong alongside

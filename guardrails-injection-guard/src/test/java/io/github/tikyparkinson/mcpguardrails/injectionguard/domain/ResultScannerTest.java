@@ -90,6 +90,23 @@ class ResultScannerTest {
   }
 
   @Test
+  void shouldKeepUnterminatedCommentsWhenLaterTagsCanStillBeStripped() {
+    String text = "<!-- closed -->left<!-- unfinished <b>middle</b> <!-- later <em>right</em>";
+
+    assertEquals(
+        "left<!-- unfinished middle <!-- later right", ResultScanner.stripHtmlMarkup(text));
+  }
+
+  @Test
+  void shouldStripOnlyTagsWithinLengthLimitWhenClosingBracketIsAtBoundary() {
+    String atLimit = "<" + "a".repeat(255) + ">";
+    String pastLimit = "<" + "b".repeat(256) + ">";
+
+    assertEquals(
+        pastLimit + "text", ResultScanner.stripHtmlMarkup(atLimit + pastLimit + "<i>text</i>"));
+  }
+
+  @Test
   void shouldDetectBase64AndBase64UrlEncodedIndirectPromptInjection() {
     // given: indirect prompt injection hidden in Base64 and Base64URL payloads
     String std =

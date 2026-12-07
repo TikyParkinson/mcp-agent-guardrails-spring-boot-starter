@@ -5,9 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3d596cb510dead66a43073bec0902b36572e1da3d0d663ff195a92d03007c9cc -->
+
 ## [Unreleased]
 
 ### Fixed
+- `injection-guard`: bound markup stripping work during outbound result inspection
+
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 - `guardrails`: isolate approved tool execution and queue approval audit events asynchronously
 - `guardrails`: isolate approval and audit work and record outbound projection blocks
 - `guardrails`: bound and freeze outbound inspection views and admit asynchronous approvals promptly

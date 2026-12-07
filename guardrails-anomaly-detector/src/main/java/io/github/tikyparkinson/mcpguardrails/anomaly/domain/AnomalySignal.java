@@ -22,9 +22,9 @@ import java.util.Objects;
  * A detected signal, carrying the numbers that justify it so an operator can check the call by hand
  * instead of trusting a verdict.
  *
- * @param observed measured value: repetitions, or number of novel tools
- * @param threshold configured threshold that was reached
- * @param subject what repeated (a tool name), or the novel tools joined by {@code ", "}
+ * @param observed repetitions, number of novel tools, or 1 when the window was compacted
+ * @param threshold configured threshold that was reached, or 1 for compaction
+ * @param subject what repeated, the novel tools joined by {@code ", "}, or "history" for compaction
  */
 public record AnomalySignal(AnomalyKind kind, int observed, int threshold, String subject) {
 
@@ -53,6 +53,8 @@ public record AnomalySignal(AnomalyKind kind, int observed, int threshold, Strin
       case NOVEL_TOOL_BURST ->
           "%s: %d tools never used before (%s), threshold %d"
               .formatted(name, observed, subject, threshold);
+      case HISTORY_WINDOW_COMPACTED ->
+          name + ": recent invocations were compacted; tool novelty cannot be verified";
     };
   }
 }

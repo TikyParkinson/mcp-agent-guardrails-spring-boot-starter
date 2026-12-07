@@ -21,7 +21,7 @@ training:
   whose fingerprint is unavailable are skipped, not counted as identical to one another.
 - **Novel tool burst (H2).** `novel-tool-threshold` tools the agent had never used, all inside the
   window — what credential harvesting looks like from the outside. It stays silent until the agent
-  has made `baseline-min-invocations` calls, because during the first minute of any agent every
+  has made `baseline-min-invocations` calls, strictly before the window, because during the first minute of any agent every
   tool is new.
 
 Both firing produces one escalation naming both signals. Runs at order `80`, after
@@ -78,6 +78,13 @@ its size is capped by how many tools the server exposes. When the count cap is r
 records are *folded* into the summary rather than dropped. Dropping them would erase the baseline
 exactly as an agent enumerating hundreds of tools overflows the cap, leaving it looking like a
 newcomer with nothing to deviate from.
+
+The folded summary contributes to the baseline only after its newest record precedes the
+analysis window. If it overlaps the window, the guardrail escalates with
+`history-window-compacted` because tool novelty cannot be verified. Busy agents can reach this
+limit during normal operation. Size the detailed record cap for the traffic you expect in one
+analysis window. Custom stores with complete windows can keep using the three argument
+`AgentHistory` constructor; stores that compact inside the window should set `windowCompacted`.
 
 One warning if you bridge this onto the audit log: audit stores no arguments, by design. Every
 record would arrive with `ArgumentsFingerprint.UNKNOWN` and **H1 would be silently inactive** —

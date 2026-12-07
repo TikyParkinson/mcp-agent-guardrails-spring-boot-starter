@@ -280,6 +280,16 @@ Prefijo `mcp.guardrails.anomaly`. Record `GuardrailsAnomalyProperties` con `@Con
 | `retention` | `Duration` | `PT30M` | Cuánto conserva el adaptador por defecto, registros y resumen. Debe ser ≥ `window`. |
 | `max-records-per-agent` | `int` | `500` | Tope de registros **detallados** por agente. Al superarlo, los más antiguos se pliegan en el resumen de línea base en vez de perderse (§5.2). |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:54148666101dc4a175a0610d7879c89658e7536a9deb9c780d6e5877855c6c4b -->
+
+Con el detector habilitado, el starter rechaza al arrancar un `max-records-per-agent`
+menor que `repeat-threshold` si usa el adaptador de historial por defecto: H1 solo cuenta
+las huellas retenidas. Esta validación del tope no se aplica a un historial personalizado.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 ```yaml
 mcp:
   guardrails:

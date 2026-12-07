@@ -48,6 +48,17 @@ labelled — and, once `guardrails-approval-gate` exists, whether a human can re
 | `mcp.guardrails.anomaly.retention` | `PT30M` | How long the default adapter keeps history. Must be ≥ `window`. |
 | `mcp.guardrails.anomaly.max-records-per-agent` | `500` | Cap on detailed records per agent. |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:fca95182bd675108a577433d5e4fb2d0626013e97373a3de7ee1f38f55db8fda -->
+
+With anomaly detection enabled and the default history in use, startup fails if
+`max-records-per-agent` is below `repeat-threshold`. The detector can only count retained
+fingerprints, so the cap must leave room for the threshold. A custom history bean is exempt
+from this cap check.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 ```yaml
 mcp:
   guardrails:

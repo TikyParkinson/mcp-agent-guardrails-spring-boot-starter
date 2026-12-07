@@ -31,10 +31,14 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ResultDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.application.port.in.ScanToolResultUseCase;
+import io.github.tikyparkinson.mcpguardrails.injectionguard.application.usecase.ScanToolResultService;
+import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.BuiltInInjectionRules;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.InjectionSeverity;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.ResultScanResult;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.ScanResult;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -219,5 +223,26 @@ class InjectionResultGuardrailTest {
         new InjectionResultGuardrail(
             useCase, ResultInjectionAction.BLOCK, InjectionSeverity.MALICIOUS, Set.of());
     assertThrows(NullPointerException.class, () -> guardrail.inspect(null));
+  }
+
+  @Test
+  void shouldBlockWhenTextStructuredContentOrDecodedTextExceedsNormalizationLimit() {
+    String overLimit = "\u0301".repeat(65);
+    String encoded = Base64.getEncoder().encodeToString(overLimit.getBytes(StandardCharsets.UTF_8));
+    Map<String, Object> cleanStructure = Map.of("body", "ordinary content");
+    InjectionResultGuardrail realGuardrail =
+        new InjectionResultGuardrail(
+            new ScanToolResultService(BuiltInInjectionRules::defaults),
+            ResultInjectionAction.REDACT,
+            InjectionSeverity.MALICIOUS,
+            Set.of());
+    for (ToolResultContext result :
+        List.of(
+            context("fetch_page", List.of(overLimit), cleanStructure),
+            context("fetch_page", List.of("attachment: " + encoded), cleanStructure),
+            context("fetch_page", List.of("ok"), Map.of("body", overLimit)))) {
+      Block block = assertInstanceOf(Block.class, realGuardrail.inspect(result));
+      assertTrue(block.reason().contains("could not be fully scanned"));
+    }
   }
 }

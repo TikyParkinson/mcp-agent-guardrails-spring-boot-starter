@@ -19,7 +19,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -66,6 +69,39 @@ class BuiltInSecretPatternsTest {
     assertEquals(
         List.of(patternId.strip() + "@result.text[0]"),
         redacted.findings().stream().map(SecretFinding::describe).toList());
+  }
+
+  @Test
+  void shouldKeepMatchBoundsWhenJwtIsEmbeddedInOtherText() {
+    String jwt = "eYjabcdef_-.EYJabcdefgh.ABcdef_-";
+    String text = "eyJshort.word," + "label" + jwt + "!" + jwt + "?";
+
+    RedactedText redacted = redact(text);
+
+    assertEquals("eyJshort.word,label[REDACTED:jwt]![REDACTED:jwt]?", redacted.sanitizedText());
+    assertEquals(2, redacted.findings().size());
+    assertEquals(
+        1,
+        SecretScanner.scan(Map.of("value", text), BuiltInSecretPatterns.defaults(), "arguments")
+            .findings()
+            .size());
+  }
+
+  @Test
+  void shouldDetectJwtWhenItIsInsideEncodedText() {
+    String jwt = "eyJabcdefgh.eyJabcdefgh.ABcdef_-";
+    String encoded = Base64.getEncoder().encodeToString(jwt.getBytes(StandardCharsets.UTF_8));
+
+    RedactedText redacted = redact(encoded);
+
+    assertEquals("[REDACTED:jwt]", redacted.sanitizedText());
+    assertEquals(
+        List.of(new SecretFinding("jwt", SecretSeverity.CONFIRMED, "result.text[0](base64)")),
+        redacted.findings());
+    assertEquals(
+        List.of(new SecretFinding("jwt", SecretSeverity.CONFIRMED, "arguments.{value#0}(base64)")),
+        SecretScanner.scan(Map.of("value", encoded), BuiltInSecretPatterns.defaults(), "arguments")
+            .findings());
   }
 
   @ParameterizedTest(name = "{0} -> {1}")

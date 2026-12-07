@@ -18,7 +18,6 @@ package io.github.tikyparkinson.mcpguardrails.credentialleak.domain;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.regex.Matcher;
 
 /**
  * Replaces every detected secret with {@code [REDACTED:<patternId>]}, keeping no character of the
@@ -85,7 +84,7 @@ public final class SecretRedactor {
       String decoded, List<SecretPattern> patterns, String location) {
     List<SecretFinding> findings = new ArrayList<>();
     for (SecretPattern pattern : patterns) {
-      Matcher matcher = pattern.pattern().matcher(decoded);
+      SecretMatcher matcher = new SecretMatcher(pattern, decoded);
       while (matcher.find()) {
         findings.add(new SecretFinding(pattern.id(), pattern.severity(), location));
       }
@@ -94,7 +93,7 @@ public final class SecretRedactor {
   }
 
   private static RedactedText apply(SecretPattern pattern, String text, String location) {
-    Matcher matcher = pattern.pattern().matcher(text);
+    SecretMatcher matcher = new SecretMatcher(pattern, text);
     StringBuilder sanitized = new StringBuilder();
     List<SecretFinding> findings = new ArrayList<>();
     int copiedUpTo = 0;
@@ -112,7 +111,7 @@ public final class SecretRedactor {
    * Falls back to the whole match when the configured group did not take part in it: a custom
    * pattern with an optional group must never leave the value in place.
    */
-  private static int redactableGroup(Matcher matcher, int secretGroup) {
+  private static int redactableGroup(SecretMatcher matcher, int secretGroup) {
     return matcher.start(secretGroup) < 0 ? 0 : secretGroup;
   }
 

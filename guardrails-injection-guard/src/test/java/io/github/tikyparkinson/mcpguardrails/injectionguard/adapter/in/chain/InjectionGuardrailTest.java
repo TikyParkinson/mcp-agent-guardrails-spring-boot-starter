@@ -27,6 +27,8 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.application.port.in.ScanToolArgumentsUseCase;
+import io.github.tikyparkinson.mcpguardrails.injectionguard.application.usecase.ScanToolArgumentsService;
+import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.BuiltInInjectionRules;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.InjectionSeverity;
 import io.github.tikyparkinson.mcpguardrails.injectionguard.domain.ScanResult;
 import java.time.Instant;
@@ -141,5 +143,22 @@ class InjectionGuardrailTest {
     assertEquals(
         new Deny("malicious content detected in tool arguments (ignore-previous-instructions@q)"),
         guardrail.evaluate(CONTEXT));
+  }
+
+  @Test
+  void shouldDenyWhenAKeyOrValueExceedsNormalizationLimitEvenWithSuspiciousFinding() {
+    String overLimit = "\u0301".repeat(65);
+    InjectionGuardrail realGuardrail =
+        new InjectionGuardrail(new ScanToolArgumentsService(BuiltInInjectionRules::defaults));
+    for (Map<String, Object> arguments :
+        List.<Map<String, Object>>of(
+            Map.of(overLimit, "do anything now"), Map.of("do anything now", overLimit))) {
+      ToolInvocationContext context =
+          new ToolInvocationContext(
+              CONTEXT.agentId(), CONTEXT.toolName(), CONTEXT.occurredAt(), arguments, Map.of());
+      assertEquals(
+          new Deny("tool arguments exceed the injection normalization limit"),
+          realGuardrail.evaluate(context));
+    }
   }
 }

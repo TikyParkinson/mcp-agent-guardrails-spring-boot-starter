@@ -154,4 +154,18 @@ class TextNormalizerTest {
     // given / when / then
     assertThrows(NullPointerException.class, () -> TextNormalizer.normalize(null));
   }
+
+  @Test
+  void shouldLimitMarksAfterCompatibilityDecompositionAndInvisibleStripping() {
+    // Halfwidth voiced sound marks become combining marks under NFKD.
+    String mark = "\uFF9E";
+    String atLimit = "a" + mark.repeat(64);
+    assertEquals(
+        Normalizer.normalize(atLimit, Normalizer.Form.NFKC), TextNormalizer.normalize(atLimit));
+    assertThrows(
+        IllegalArgumentException.class, () -> TextNormalizer.normalize(atLimit + "\u200B" + mark));
+    assertEquals(
+        Normalizer.normalize(atLimit.repeat(4), Normalizer.Form.NFKC),
+        TextNormalizer.normalize(atLimit.repeat(4)));
+  }
 }

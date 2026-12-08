@@ -49,7 +49,7 @@ public final class ValueFlattener {
     Objects.requireNonNull(budget, "budget");
     Walk walk = new Walk(budget);
     walk.collectMap("", values, 0);
-    return new FlattenedArguments(walk.sink, walk.complete);
+    return new FlattenedArguments(walk.sink, walk.complete, walk.embeddedBudgetExceeded);
   }
 
   /** Carries the budget and whether it held, so the recursion does not have to thread them. */
@@ -57,6 +57,7 @@ public final class ValueFlattener {
     private final ScanBudget budget;
     private final List<FlattenedValue> sink = new ArrayList<>();
     private boolean complete = true;
+    private boolean embeddedBudgetExceeded;
 
     private Walk(ScanBudget budget) {
       this.budget = budget;
@@ -101,7 +102,9 @@ public final class ValueFlattener {
      */
     private void collectText(String path, String text) {
       add(new FlattenedValue(path, text));
-      for (Base64Decoder.DecodedSpan span : Base64Decoder.findEmbedded(text)) {
+      Base64Decoder.EmbeddedScan scan = Base64Decoder.scanEmbedded(text);
+      embeddedBudgetExceeded |= !scan.complete();
+      for (Base64Decoder.DecodedSpan span : scan.spans()) {
         if (exhausted()) {
           return;
         }

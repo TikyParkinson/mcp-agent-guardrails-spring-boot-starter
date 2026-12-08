@@ -51,20 +51,23 @@ public final class SecretRedactor {
     }
     RedactedText decodedStep = redactEncodedSpans(current, patterns, location);
     findings.addAll(decodedStep.findings());
-    return new RedactedText(decodedStep.sanitizedText(), findings);
+    return new RedactedText(decodedStep.sanitizedText(), findings, decodedStep.complete());
   }
 
   private static RedactedText redactEncodedSpans(
       String text, List<SecretPattern> patterns, String location) {
-    List<Base64Decoder.DecodedSpan> spans = Base64Decoder.findEmbedded(text);
-    if (spans.isEmpty()) {
+    Base64Decoder.EmbeddedScan scan = Base64Decoder.scanEmbedded(text);
+    if (!scan.complete()) {
+      return new RedactedText("", List.of(), false);
+    }
+    if (scan.spans().isEmpty()) {
       return new RedactedText(text, List.of());
     }
     String encodedLocation = location + "(base64)";
     StringBuilder sanitized = new StringBuilder();
     List<SecretFinding> findings = new ArrayList<>();
     int copiedUpTo = 0;
-    for (Base64Decoder.DecodedSpan span : spans) {
+    for (Base64Decoder.DecodedSpan span : scan.spans()) {
       List<SecretFinding> spanFindings = scanDecoded(span.decodedText(), patterns, encodedLocation);
       if (!spanFindings.isEmpty()) {
         sanitized

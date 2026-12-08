@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:24513b4ecfdd6fb8a9e54c283e7627def5381fc135a42dfde42110dbb52a849d -->
+
 ### Fixed
+- `credential-leak`: deny calls and block results when embedded Base64 inspection cannot finish
 - `guardrails`: isolate approved tool execution and queue approval audit events asynchronously
+
+<!-- /coderabbit-ai-generated:v1 -->
 - `guardrails`: isolate approval and audit work and record outbound projection blocks
 - `guardrails`: bound and freeze outbound inspection views and admit asynchronous approvals promptly
 - `guardrails`: extend MCP result inspection, keep diagnostics positional, and isolate async approval waits

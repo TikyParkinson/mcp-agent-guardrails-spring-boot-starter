@@ -208,18 +208,26 @@ class Base64DecoderTest {
 
   @Test
   void shouldBoundEmbeddedCandidateScanningToPreventCpuExhaustion() {
-    // given more embedded Base64 tokens than MAX_EMBEDDED_CANDIDATES
     String token = encode("harmless-chunk-01");
-    StringBuilder text = new StringBuilder();
-    for (int i = 0; i < Base64Decoder.MAX_EMBEDDED_CANDIDATES + 20; i++) {
-      text.append(' ').append(token);
-    }
+    String atLimit = (token + " ").repeat(Base64Decoder.MAX_EMBEDDED_CANDIDATES);
 
-    // when
-    List<Base64Decoder.DecodedSpan> spans = Base64Decoder.findEmbedded(text.toString());
+    Base64Decoder.EmbeddedScan complete = Base64Decoder.scanEmbedded(atLimit + "end");
+    Base64Decoder.EmbeddedScan incomplete = Base64Decoder.scanEmbedded(atLimit + token);
 
-    // then: bounded at MAX_EMBEDDED_CANDIDATES
-    assertEquals(Base64Decoder.MAX_EMBEDDED_CANDIDATES, spans.size());
+    assertTrue(complete.complete());
+    assertFalse(incomplete.complete());
+    assertEquals(Base64Decoder.MAX_EMBEDDED_CANDIDATES, incomplete.spans().size());
+  }
+
+  @Test
+  void shouldCountUndecodableCandidatesAgainstTheLimit() {
+    String malformed = "A".repeat(17) + " ";
+    String text = malformed.repeat(Base64Decoder.MAX_EMBEDDED_CANDIDATES + 1);
+
+    Base64Decoder.EmbeddedScan scan = Base64Decoder.scanEmbedded(text);
+
+    assertTrue(scan.spans().isEmpty());
+    assertFalse(scan.complete());
   }
 
   @Test

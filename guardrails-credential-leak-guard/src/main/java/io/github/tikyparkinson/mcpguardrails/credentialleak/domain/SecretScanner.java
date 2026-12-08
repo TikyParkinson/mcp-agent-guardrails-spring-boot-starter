@@ -54,6 +54,6 @@ public final class SecretScanner {
         }
       }
     }
-    return new SecretScanResult(findings, flattened.complete());
+    return new SecretScanResult(findings, flattened.complete(), flattened.embeddedBudgetExceeded());
   }
 }

@@ -18,11 +18,15 @@ package io.github.tikyparkinson.mcpguardrails.credentialleak.domain;
 import java.util.List;
 import java.util.Objects;
 
-/** A text with every detected secret already replaced, plus the findings that justify it. */
-public record RedactedText(String sanitizedText, List<SecretFinding> findings) {
+/** A sanitized text and its findings; the text is empty if inspection could not finish. */
+public record RedactedText(String sanitizedText, List<SecretFinding> findings, boolean complete) {
 
   public RedactedText {
     Objects.requireNonNull(sanitizedText, "sanitizedText");
     findings = List.copyOf(Objects.requireNonNull(findings, "findings"));
+  }
+
+  public RedactedText(String sanitizedText, List<SecretFinding> findings) {
+    this(sanitizedText, findings, true);
   }
 }

@@ -58,15 +58,21 @@ public final class RedactToolResultService implements RedactToolResultUseCase {
     List<SecretPattern> patterns = patternSetPort.activePatterns();
     List<String> sanitized = new ArrayList<>(textContents.size());
     List<SecretFinding> textFindings = new ArrayList<>();
+    boolean textScanComplete = true;
     for (int index = 0; index < textContents.size(); index++) {
       RedactedText redacted =
           SecretRedactor.redact(textContents.get(index), patterns, "result.text[" + index + "]");
+      textScanComplete &= redacted.complete();
       sanitized.add(redacted.sanitizedText());
       textFindings.addAll(redacted.findings());
     }
     SecretScanResult structuredScan =
         SecretScanner.scan(structuredContent, patterns, STRUCTURED_PREFIX, budget);
     return new ResultRedaction(
-        sanitized, textFindings, structuredScan.findings(), structuredScan.complete());
+        sanitized,
+        textFindings,
+        structuredScan.findings(),
+        structuredScan.complete(),
+        textScanComplete);
   }
 }

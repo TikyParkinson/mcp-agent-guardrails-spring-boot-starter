@@ -39,6 +39,13 @@ public final class Base64Decoder {
   /** A decoded Base64 / Base64URL token located at {@code [start, end)} in the input string. */
   public record DecodedSpan(int start, int end, String decodedText) {}
 
+  /** Decoded spans and whether every embedded candidate was inspected. */
+  record EmbeddedScan(List<DecodedSpan> spans, boolean complete) {
+    EmbeddedScan {
+      spans = List.copyOf(spans);
+    }
+  }
+
   /** Standard Base64 (including MIME line breaks) of at least 16 alphabet characters. */
   private static final Pattern STANDARD_BASE64 =
       Pattern.compile("^[A-Za-z0-9+/\\r\\n]{16,}+={0,2}+$");
@@ -88,15 +95,21 @@ public final class Base64Decoder {
   /**
    * Finds printable Base64 / Base64URL spans in {@code text}. When the entire string decodes as a
    * single payload (including multiline MIME Base64), returns that single span; otherwise extracts
-   * up to {@link #MAX_EMBEDDED_CANDIDATES} embedded Base64 / Base64URL tokens in order.
+   * up to {@link #MAX_EMBEDDED_CANDIDATES} embedded Base64 / Base64URL tokens in order. This list
+   * may be partial; use {@link #scanEmbedded(String)} for credential inspection.
    */
   public static List<DecodedSpan> findEmbedded(String text) {
+    return scanEmbedded(text).spans();
+  }
+
+  static EmbeddedScan scanEmbedded(String text) {
     Objects.requireNonNull(text, "text");
     Optional<String> whole = decode(text);
     if (whole.isPresent()) {
       String stripped = text.strip();
       int start = text.indexOf(stripped);
-      return List.of(new DecodedSpan(start, start + stripped.length(), whole.get()));
+      return new EmbeddedScan(
+          List.of(new DecodedSpan(start, start + stripped.length(), whole.get())), true);
     }
     List<DecodedSpan> spans = new ArrayList<>();
     Matcher matcher = EMBEDDED_CANDIDATE.matcher(text);
@@ -108,7 +121,7 @@ public final class Base64Decoder {
         spans.add(new DecodedSpan(matcher.start(1), matcher.end(1), decoded.get()));
       }
     }
-    return List.copyOf(spans);
+    return new EmbeddedScan(spans, inspected < MAX_EMBEDDED_CANDIDATES || !matcher.find());
   }
 
   private static byte[] decodeBytes(String candidate) {

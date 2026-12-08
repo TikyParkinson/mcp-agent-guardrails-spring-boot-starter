@@ -69,6 +69,9 @@ public final class CredentialLeakGuardrail implements Guardrail {
   @Override
   public GuardrailDecision evaluate(ToolInvocationContext context) {
     SecretScanResult result = useCase.scan(context.arguments());
+    if (result.embeddedBudgetExceeded()) {
+      return new Deny("tool arguments exceeded the embedded Base64 credential scan limit");
+    }
     if (result.clean()) {
       // Nothing matched is not the same as nothing being there. When the walk ran out of budget
       // part of the arguments was never looked at, and answering Allow would claim otherwise.

@@ -31,7 +31,9 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.in.RedactToolResultUseCase;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.in.ResultRedaction;
+import io.github.tikyparkinson.mcpguardrails.credentialleak.application.usecase.RedactToolResultService;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretFinding;
+import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretPattern;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretSeverity;
 import java.time.Instant;
 import java.util.List;
@@ -176,6 +178,49 @@ class CredentialLeakResultGuardrailTest {
 
     // then
     assertInstanceOf(Block.class, decision);
+  }
+
+  @Test
+  void shouldBlockWhenTextExceedsTheEmbeddedCandidateLimitDespiteARedactableFinding() {
+    var context =
+        new ToolResultContext(
+            CONTEXT.agentId(),
+            CONTEXT.toolName(),
+            CONTEXT.occurredAt(),
+            List.of("synthetic sentinel", overBudgetText()),
+            Map.of(),
+            false);
+
+    assertEquals(
+        new Block("tool result text exceeded the embedded Base64 credential scan limit"),
+        inspectingGuardrail().inspect(context));
+  }
+
+  @Test
+  void shouldBlockWhenStructuredContentExceedsTheEmbeddedCandidateLimit() {
+    var context =
+        new ToolResultContext(
+            CONTEXT.agentId(),
+            CONTEXT.toolName(),
+            CONTEXT.occurredAt(),
+            List.of(),
+            Map.of("payload", overBudgetText()),
+            false);
+
+    assertEquals(
+        new Block("tool structured result could not be fully scanned for credentials"),
+        inspectingGuardrail().inspect(context));
+  }
+
+  private static CredentialLeakResultGuardrail inspectingGuardrail() {
+    var pattern =
+        SecretPattern.ofLiteral("test-pattern", "synthetic sentinel", SecretSeverity.CONFIRMED);
+    return new CredentialLeakResultGuardrail(
+        new RedactToolResultService(() -> List.of(pattern)), OutputAction.REDACT);
+  }
+
+  private static String overBudgetText() {
+    return ("A".repeat(17) + " ").repeat(257);
   }
 
   @Test

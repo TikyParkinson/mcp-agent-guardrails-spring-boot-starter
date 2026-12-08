@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `trifecta-correlator`: preserve the latest session activity when invocations are processed out of order
 - `guardrails`: isolate approved tool execution and queue approval audit events asynchronously
 - `guardrails`: isolate approval and audit work and record outbound projection blocks
 - `guardrails`: bound and freeze outbound inspection views and admit asynchronous approvals promptly

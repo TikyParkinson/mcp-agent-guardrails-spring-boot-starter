@@ -1,44 +1,61 @@
 name: Changelog
 
-# Consolidates CHANGELOG.md at release time. On every PR from develop to main:
-#   1. Collects the commits main is about to receive (conventional squash titles).
-#   2. Maps each to a Keep-a-Changelog section (feat→Added, fix→Fixed, deps→Dependencies,
-#      refactor/perf→Changed; docs/test/ci/build/chore are skipped).
-#   3. Skips entries already present in CHANGELOG.md (manual edits win).
-#   4. With a CHANGELOG_BOT_TOKEN secret (PAT of a bypass-listed admin): commits the missing
-#      entries under [Unreleased] directly to develop and the check passes.
-#      Without it: posts the ready-to-paste block as a PR comment and FAILS the check —
-#      a release must not merge with an incomplete changelog.
-
+# Runs trusted default-branch code after PR CI. PR commits are read as Git data only.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
-    branches: [main]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
 
 permissions: {}
 
 jobs:
   release-summary:
     name: Post release summary
+    if: github.event.workflow_run.event == 'pull_request'
+    outputs:
+      pr: ${{ steps.release.outputs.pr }}
+      base: ${{ steps.release.outputs.base }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write # sticky summary comment
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Build and upsert summary comment
+      - name: Resolve the current release PR
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_REPO_ID: ${{ github.event.workflow_run.head_repository.id }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" |
+            jq -r --arg sha "$RUN_HEAD" --arg branch "$RUN_BRANCH" --arg repo "$RUN_REPO_ID" '
+              [ .[][] | select(.head.sha == $sha and .head.ref == $branch and
+                               (.head.repo.id | tostring) == $repo) ] |
+              if length == 1 then .[0] | "pr=\(.number)", "base=\(.base.sha)" else empty end
+            ' >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted revision
+        if: steps.release.outputs.pr != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build and upsert summary comment
+        if: steps.release.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.release.outputs.pr }}
+          BASE_SHA: ${{ steps.release.outputs.base }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           REPO: ${{ github.repository }}
         run: |
-          python3 - <<'EOF'
+          # This public repository's PR refs can be fetched without credentials.
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          python3 -I - <<'EOF'
           import json, os, re, subprocess
           from collections import defaultdict
 
@@ -67,10 +84,10 @@ jobs:
               if match["breaking"]:
                   breaking.append(line)
 
-          shortstat = sh("git", "diff", "--shortstat", f"{base}..{head}").strip()
+          shortstat = sh("git", "diff", "--no-ext-diff", "--no-textconv", "--shortstat", f"{base}..{head}").strip()
           modules = sorted({
               path.split("/")[0]
-              for path in sh("git", "diff", "--name-only", f"{base}..{head}").splitlines()
+              for path in sh("git", "diff", "--no-ext-diff", "--no-textconv", "--name-only", f"{base}..{head}").splitlines()
               if "/" in path})
 
           parts = ["<!-- release-summary -->", "## 🚀 Release summary", ""]
@@ -87,13 +104,14 @@ jobs:
           if modules:
               parts += ["### 📁 Areas touched",
                         ", ".join(f"`{m}`" for m in modules), ""]
-          parts.append("_Auto-generated on every push to this release PR._")
+          parts.append("_Auto-generated after CI completes for this release PR._")
           body = "\n".join(parts)
 
           comments = json.loads(sh("gh", "api", f"repos/{repo}/issues/{pr}/comments",
                                    "--paginate"))
           existing = next((c for c in comments
-                           if "<!-- release-summary -->" in (c.get("body") or "")), None)
+                           if c["user"]["login"] == "github-actions[bot]"
+                           and (c.get("body") or "").startswith("<!-- release-summary -->")), None)
           if existing:
               sh("gh", "api", "-X", "PATCH",
                  f"repos/{repo}/issues/comments/{existing['id']}", "-f", f"body={body}")
@@ -105,34 +123,51 @@ jobs:
 
   changelog:
     name: Consolidate release changelog
+    needs: release-summary
+    if: >-
+      !cancelled() && needs.release-summary.outputs.pr != '' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'develop'
     runs-on: ubuntu-latest
+    # Configure this environment to allow only the protected default branch, develop.
+    environment: release-changelog
     permissions:
-      contents: read # push (if any) uses CHANGELOG_BOT_TOKEN, not GITHUB_TOKEN
-      pull-requests: write # fallback comment with the changelog block
+      contents: read
+      pull-requests: write
     steps:
-      - name: Checkout PR branch
+      - name: Checkout trusted revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
-          token: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.CHANGELOG_BOT_TOKEN || github.token }}
+          persist-credentials: false
+
+      - name: Fetch the PR head as data
+        env:
+          PR_NUMBER: ${{ needs.release-summary.outputs.pr }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
 
       - name: Collect commits and update changelog
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          HAS_BOT_TOKEN: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.CHANGELOG_BOT_TOKEN != '' }}
+          PR_NUMBER: ${{ needs.release-summary.outputs.pr }}
+          BASE_SHA: ${{ needs.release-summary.outputs.base }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RELEASE_CHANGELOG_TOKEN: ${{ secrets.RELEASE_CHANGELOG_TOKEN }}
         run: |
-          python3 - <<'EOF'
-          import os, re, subprocess, sys
+          python3 -I - <<'EOF'
+          import base64, json, os, re, subprocess, sys
 
           def sh(*args, **kw):
               return subprocess.run(args, capture_output=True, text=True, check=True, **kw).stdout
 
+          head = os.environ["HEAD_SHA"]
+          bot_token = os.environ.pop("RELEASE_CHANGELOG_TOKEN", "")
           subjects = sh("git", "log", "--no-merges", "--pretty=%s",
-                        f"{os.environ['BASE_SHA']}..HEAD").splitlines()
+                        f"{os.environ['BASE_SHA']}..{head}").splitlines()
 
           pattern = re.compile(
               r"^(?P<type>feat|fix|deps|refactor|perf)"
@@ -140,7 +175,7 @@ jobs:
           section_by_type = {"feat": "Added", "fix": "Fixed", "deps": "Dependencies",
                              "refactor": "Changed", "perf": "Changed"}
 
-          changelog = open("CHANGELOG.md").read()
+          changelog = sh("git", "show", f"{head}:CHANGELOG.md")
           new_by_section: dict[str, list[str]] = {}
           for subject in subjects:
               match = pattern.match(subject.strip())
@@ -194,27 +229,34 @@ jobs:
               for s in ("Added", "Changed", "Fixed", "Dependencies") if s in new_by_section)
           total = sum(len(v) for v in new_by_section.values())
 
-          if os.environ["HAS_BOT_TOKEN"] != "true":
+          if not bot_token:
               body = ("### ❌ Changelog incomplete for this release\n\n"
                       f"{total} commit(s) in this release are missing from CHANGELOG.md. "
                       "Paste this under `## [Unreleased]` (then re-run the check), or configure "
-                      "a `CHANGELOG_BOT_TOKEN` secret to automate it:\n\n"
+                      "the release changelog environment secret to automate it:\n\n"
                       f"```markdown\n{block}```")
               subprocess.run(["gh", "pr", "comment", os.environ["PR_NUMBER"], "--body", body],
                              check=True)
               print("::error::CHANGELOG.md is missing release entries (see PR comment)")
               sys.exit(1)
 
-          with open("CHANGELOG.md", "w") as fh:
-              fh.writelines(lines)
-          subprocess.run(["git", "config", "user.name", "github-actions[bot]"], check=True)
-          subprocess.run(["git", "config", "user.email",
-                          "41898282+github-actions[bot]@users.noreply.github.com"], check=True)
-          subprocess.run(["git", "add", "CHANGELOG.md"], check=True)
-          subprocess.run(["git", "commit", "-m",
-                          "docs: consolidate changelog for release"], check=True)
-          subprocess.run(["git", "push", "origin",
-                          f"HEAD:{os.environ['HEAD_REF']}"], check=True)
+          # GitHub checks the branch tip atomically and changes only CHANGELOG.md.
+          request = {
+              "query": ("mutation($input: CreateCommitOnBranchInput!) {"
+                        " createCommitOnBranch(input: $input) { commit { oid } } }"),
+              "variables": {"input": {
+                  "branch": {"repositoryNameWithOwner": os.environ["GITHUB_REPOSITORY"],
+                             "branchName": "develop"},
+                  "expectedHeadOid": head,
+                  "message": {"headline": "docs: consolidate changelog for release"},
+                  "fileChanges": {"additions": [{
+                      "path": "CHANGELOG.md",
+                      "contents": base64.b64encode("".join(lines).encode("utf-8")).decode("ascii"),
+                  }]},
+              }},
+          }
+          sh("gh", "api", "graphql", "-X", "POST", "--input", "-", input=json.dumps(request),
+             env={**os.environ, "GH_TOKEN": bot_token})
           subprocess.run(["gh", "pr", "comment", os.environ["PR_NUMBER"], "--body",
                           f"📝 Consolidated {total} changelog entrie(s) for this release:\n\n"
                           f"```markdown\n{block}```"], check=True)

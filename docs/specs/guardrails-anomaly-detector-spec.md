@@ -139,6 +139,17 @@ final class AnomalyAnalyzer { ... }
 final class CanonicalArguments { ... }
 ```
 
+El renderizado también tiene un presupuesto acumulado por invocación: 10.000 visitas
+(entradas de mapa y valores, incluidas las apariciones repetidas) y 1.048.576 unidades UTF-16
+de salida canónica. Las colecciones se comparan por identidad en la ruta activa para detectar
+ciclos. Una colección compartida fuera de esa ruta se renderiza como antes y consume presupuesto
+en cada aparición. Se conserva el marcador de profundidad para los valores que quedan sin explorar.
+
+No se admiten colecciones como claves de mapa: convertirlas a texto recorrería el grafo fuera del
+presupuesto. Si se agota un presupuesto, se detecta un ciclo o se encuentra una de esas claves,
+se lanza `CanonicalArguments.InspectionException` antes de generar la huella o escribir el historial. La cadena aplica su política de fallo
+cerrado (`Deny`); los resultados de las heurísticas siguen siendo `Allow` o `Escalate`.
+
 ## 3. Puertos (contratos de application)
 
 ### 3.1 `DetectAnomalyUseCase` — puerto de entrada
@@ -283,6 +294,16 @@ Prefijo `mcp.guardrails.anomaly`. Record `GuardrailsAnomalyProperties` con `@Con
 | `baseline-min-invocations` | `long` | `20` | Invocaciones previas necesarias para que H2 se active (arranque en frío). |
 | `retention` | `Duration` | `PT30M` | Cuánto conserva el adaptador por defecto, registros y resumen. Debe ser ≥ `window`. |
 | `max-records-per-agent` | `int` | `500` | Tope de registros **detallados** por agente. Al superarlo, los más antiguos se pliegan en el resumen de línea base en vez de perderse (§5.2). |
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:54148666101dc4a175a0610d7879c89658e7536a9deb9c780d6e5877855c6c4b -->
+
+Con el detector habilitado, el starter rechaza al arrancar un `max-records-per-agent`
+menor que `repeat-threshold` si usa el adaptador de historial por defecto: H1 solo cuenta
+las huellas retenidas. Esta validación del tope no se aplica a un historial personalizado.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ```yaml
 mcp:

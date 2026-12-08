@@ -24,6 +24,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.tikyparkinson.mcpguardrails.core.domain.ScanBudget;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.application.port.out.ToolBaselineStorePort;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.BaselineEstablished;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.Match;
@@ -31,6 +32,7 @@ import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.Mismatch;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.PoisonedDefinition;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.ToolDefinition;
 import io.github.tikyparkinson.mcpguardrails.toolintegrity.domain.ToolFingerprint;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -88,6 +90,22 @@ class VerifyToolIntegrityServiceTest {
 
     // when / then
     assertEquals(new BaselineEstablished(fp), noScan.verify(poisoned));
+  }
+
+  @Test
+  void shouldRejectOversizedDefinitionsWhenFirstUseScanningIsDisabled() {
+    VerifyToolIntegrityService noScan = new VerifyToolIntegrityService(store, false);
+    ToolDefinition oversized =
+        new ToolDefinition(
+            "wide",
+            "",
+            "",
+            Map.of("values", Collections.nCopies(ScanBudget.defaults().maxNodes(), 42)),
+            Map.of(),
+            Map.of());
+
+    assertThrows(IllegalArgumentException.class, () -> noScan.verify(oversized));
+    verify(store, never()).establishIfAbsent(anyString(), any());
   }
 
   @Test

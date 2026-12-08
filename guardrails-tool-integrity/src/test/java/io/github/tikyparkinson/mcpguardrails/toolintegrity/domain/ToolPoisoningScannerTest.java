@@ -129,21 +129,21 @@ class ToolPoisoningScannerTest {
         new ToolDefinition(
             "wide", "", "", Map.of("a", "1", "b", "2", "c", "3", "d", "4"), Map.of(), Map.of());
     assertEquals(
-        List.of("definition-too-large"), ToolPoisoningScanner.scan(wideMap, new ScanBudget(2, 64)));
+        List.of("definition-too-large"), ToolPoisoningScanner.scan(wideMap, new ScanBudget(5, 64)));
 
     ToolDefinition wideList =
         new ToolDefinition(
             "list", "", "", Map.of("items", List.of("a", "b", "c", "d")), Map.of(), Map.of());
     assertEquals(
         List.of("definition-too-large"),
-        ToolPoisoningScanner.scan(wideList, new ScanBudget(2, 64)));
+        ToolPoisoningScanner.scan(wideList, new ScanBudget(6, 64)));
 
     // given: single-key entry where key exhausts budget before value is inspected
     ToolDefinition keyExhausts =
         new ToolDefinition("k", "", "", Map.of("onlyKey", "onlyVal"), Map.of(), Map.of());
     assertEquals(
         List.of("definition-too-large"),
-        ToolPoisoningScanner.scan(keyExhausts, new ScanBudget(1, 64)));
+        ToolPoisoningScanner.scan(keyExhausts, new ScanBudget(4, 64)));
 
     // given: definition exceeding depth budget
     ToolDefinition deep =
@@ -151,6 +151,19 @@ class ToolPoisoningScannerTest {
             "deep", "", "", Map.of("a", Map.of("b", Map.of("c", "leaf"))), Map.of(), Map.of());
     assertEquals(
         List.of("definition-too-large"), ToolPoisoningScanner.scan(deep, new ScanBudget(100, 2)));
+  }
+
+  @Test
+  void shouldCountEmptyStringsAndNonStringValuesWhenScanningMetadata() {
+    ScanBudget budget = new ScanBudget(9, 64);
+    ToolDefinition fits =
+        new ToolDefinition("fit", "", "", Map.of("values", List.of("", true)), Map.of(), Map.of());
+    ToolDefinition exceeds =
+        new ToolDefinition(
+            "wide", "", "", Map.of("values", List.of("", true, 42)), Map.of(), Map.of());
+
+    assertEquals(List.of(), ToolPoisoningScanner.scan(fits, budget));
+    assertEquals(List.of("definition-too-large"), ToolPoisoningScanner.scan(exceeds, budget));
   }
 
   @Test

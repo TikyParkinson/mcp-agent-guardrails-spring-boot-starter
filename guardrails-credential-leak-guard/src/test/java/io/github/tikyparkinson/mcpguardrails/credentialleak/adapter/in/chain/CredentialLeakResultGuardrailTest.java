@@ -31,7 +31,9 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.in.RedactToolResultUseCase;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.in.ResultRedaction;
+import io.github.tikyparkinson.mcpguardrails.credentialleak.application.usecase.RedactToolResultService;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretFinding;
+import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretPattern;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretSeverity;
 import java.time.Instant;
 import java.util.List;
@@ -91,6 +93,24 @@ class CredentialLeakResultGuardrailTest {
     Redact redact = assertInstanceOf(Redact.class, decision);
     assertEquals(List.of("API_KEY=[REDACTED:openai-api-key]"), redact.sanitizedContents());
     assertEquals("openai-api-key@result.text[0]", redact.reason());
+  }
+
+  @Test
+  void shouldRedactEntireManagedSecretWhenFormatDetectorMatchesOnlyPart() {
+    String value = "fixtureToken.extra";
+    SecretPattern format =
+        SecretPattern.of("format", "token=(fixtureToken)", SecretSeverity.CONFIRMED, 1);
+    SecretPattern managed = SecretPattern.ofLiteral("managed", value, SecretSeverity.CONFIRMED);
+    CredentialLeakResultGuardrail guardrail =
+        new CredentialLeakResultGuardrail(
+            new RedactToolResultService(() -> List.of(format, managed)), OutputAction.REDACT);
+
+    Redact redact =
+        assertInstanceOf(
+            Redact.class,
+            guardrail.inspect(CONTEXT.withTextContents(List.of("token=" + value + " end"))));
+
+    assertEquals(List.of("token=[REDACTED:format] end"), redact.sanitizedContents());
   }
 
   @Test

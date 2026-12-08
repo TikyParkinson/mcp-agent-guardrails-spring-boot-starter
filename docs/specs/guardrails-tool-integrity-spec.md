@@ -156,7 +156,23 @@ Constructor: `(ToolBaselineStorePort store)`.
      ganador difiere) → **`Mismatch(winner, actual)`**.
    - presente → `existing.equals(actual)` → **`Match(actual)`**; si no →
      **`Mismatch(existing, actual)`**.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:33352d1920a870a276e9898759516069d32c719208250a4a9c58b133db75f160 -->
+
 4. Fallos del store se propagan (fail-closed en la cadena de core).
+
+El cálculo del fingerprint limita el recorrido de los schemas y las annotations a los valores
+por defecto de `ScanBudget` (10.000 nodos y 64 niveles). Las referencias repetidas cuentan en cada
+visita. Si se excede un límite, no se genera un fingerprint parcial: la excepción se propaga y la
+cadena deniega la llamada. Los fingerprints de las definiciones que caben en el presupuesto
+conservan la misma representación canónica.
+
+Si el escaneo de primer uso está habilitado y aún no hay baseline, el escaneo también cuenta
+los valores vacíos, las claves y las colecciones. Si no puede terminar, devuelve el indicador
+`definition-too-large` y el servicio no registra un baseline automáticamente.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### 4.2 `ApproveToolChangeService` (implementa 3.2)
 

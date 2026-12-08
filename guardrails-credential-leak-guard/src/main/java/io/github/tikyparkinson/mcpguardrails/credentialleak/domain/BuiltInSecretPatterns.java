@@ -32,6 +32,16 @@ import java.util.regex.Pattern;
  */
 public final class BuiltInSecretPatterns {
 
+  private static final String JWT_PREFIX = "eyJ";
+  private static final String BASE64URL = "[A-Za-z0-9_-]";
+  private static final String JWT_SEGMENT = JWT_PREFIX + BASE64URL + "{8,}";
+
+  static final SecretPattern JWT =
+      SecretPattern.of(
+          "jwt", JWT_SEGMENT + "\\." + JWT_SEGMENT + "\\." + BASE64URL + "{8,}", CONFIRMED);
+
+  static final Pattern JWT_CANDIDATE =
+      Pattern.compile(JWT_PREFIX + BASE64URL + "*+", JWT.pattern().flags());
   private static final String CONNECTION_SCHEME =
       "(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis|amqp)://";
 
@@ -59,8 +69,7 @@ public final class BuiltInSecretPatterns {
           SecretPattern.of("github-token", "gh[pousr]_[A-Za-z0-9]{36,}", CONFIRMED),
           SecretPattern.of("slack-token", "xox[baprs]-[A-Za-z0-9-]{10,}", CONFIRMED),
           SecretPattern.of("google-api-key", "AIza[0-9A-Za-z_-]{35}", CONFIRMED),
-          SecretPattern.of(
-              "jwt", "eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", CONFIRMED),
+          JWT,
           SecretPattern.of(
               "private-key-block",
               "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"

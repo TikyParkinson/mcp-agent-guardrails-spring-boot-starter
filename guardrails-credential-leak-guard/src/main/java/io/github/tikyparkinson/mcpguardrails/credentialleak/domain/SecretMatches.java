@@ -16,7 +16,6 @@
 package io.github.tikyparkinson.mcpguardrails.credentialleak.domain;
 
 import java.util.Optional;
-import java.util.regex.Matcher;
 
 /** A cursor over the sensitive span of each nonoverlapping match. */
 interface SecretMatches {
@@ -31,7 +30,7 @@ interface SecretMatches {
   }
 
   private static SecretMatches regexMatches(SecretPattern pattern, String text) {
-    Matcher matcher = pattern.pattern().matcher(text);
+    SecretMatcher matcher = new SecretMatcher(pattern, text);
     return () -> {
       if (!matcher.find()) {
         return Optional.empty();

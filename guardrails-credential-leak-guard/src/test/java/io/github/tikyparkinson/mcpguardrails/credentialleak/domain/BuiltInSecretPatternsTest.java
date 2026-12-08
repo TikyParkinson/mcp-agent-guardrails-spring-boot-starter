@@ -73,6 +73,56 @@ class BuiltInSecretPatternsTest {
         redacted.findings().stream().map(SecretFinding::describe).toList());
   }
 
+  @Test
+  void shouldKeepMatchBoundsWhenJwtIsEmbeddedInOtherText() {
+    String jwt = "eYjabcdef_-.EYJabcdefgh.ABcdef_-";
+    String text = "eyJshort.word," + "label" + jwt + "!" + jwt + "?";
+
+    RedactedText redacted = redact(text);
+
+    assertEquals("eyJshort.word,label[REDACTED:jwt]![REDACTED:jwt]?", redacted.sanitizedText());
+    assertEquals(2, redacted.findings().size());
+    assertEquals(
+        1,
+        SecretScanner.scan(Map.of("value", text), BuiltInSecretPatterns.defaults(), "arguments")
+            .findings()
+            .size());
+  }
+
+  @Test
+  void shouldFinishScanningRepeatedJwtPrefixesAndRedactFollowingToken() {
+    String prefix = "eyJ".repeat(40_000);
+    String token = "eyJabcdefgh.eyJabcdefgh.abcdefgh";
+    String text = prefix + "!" + token;
+
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          SecretScanResult scan =
+              SecretScanner.scan(
+                  Map.of("value", text), BuiltInSecretPatterns.defaults(), "arguments");
+          assertEquals(1, scan.findings().size());
+          assertEquals(prefix + "![REDACTED:jwt]", redact(text).sanitizedText());
+        });
+  }
+
+  @Test
+  void shouldDetectJwtWhenItIsInsideEncodedText() {
+    String jwt = "eyJabcdefgh.eyJabcdefgh.ABcdef_-";
+    String encoded = Base64.getEncoder().encodeToString(jwt.getBytes(StandardCharsets.UTF_8));
+
+    RedactedText redacted = redact(encoded);
+
+    assertEquals("[REDACTED:jwt]", redacted.sanitizedText());
+    assertEquals(
+        List.of(new SecretFinding("jwt", SecretSeverity.CONFIRMED, "result.text[0](base64)")),
+        redacted.findings());
+    assertEquals(
+        List.of(new SecretFinding("jwt", SecretSeverity.CONFIRMED, "arguments.{value#0}(base64)")),
+        SecretScanner.scan(Map.of("value", encoded), BuiltInSecretPatterns.defaults(), "arguments")
+            .findings());
+  }
+
   @ParameterizedTest(name = "{0} -> {1}")
   @CsvSource(
       delimiter = '|',

@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Pure scanner: applies every rule to every string value found in the (recursively flattened)
@@ -45,7 +46,7 @@ public final class ArgumentScanner {
     Objects.requireNonNull(budget, "budget");
     Walk walk = new Walk(rules, budget);
     walk.scanMapEntries("", arguments, 0);
-    return new ScanResult(walk.findings, walk.complete);
+    return new ScanResult(walk.findings, walk.complete, walk.normalizationLimitExceeded);
   }
 
   /** Carries the budget and whether it held, so the recursion does not have to thread them. */
@@ -55,6 +56,7 @@ public final class ArgumentScanner {
     private final List<ScanResult.Finding> findings = new ArrayList<>();
     private int visited;
     private boolean complete = true;
+    private boolean normalizationLimitExceeded;
 
     private Walk(List<InjectionRule> rules, ScanBudget budget) {
       this.rules = rules;
@@ -126,9 +128,14 @@ public final class ArgumentScanner {
      */
     private void applyRules(String path, String text) {
       visited++;
-      String normalized = TextNormalizer.normalize(text);
+      Optional<String> normalized = TextNormalizer.tryNormalize(text);
+      if (normalized.isEmpty()) {
+        complete = false;
+        normalizationLimitExceeded = true;
+        return;
+      }
       for (InjectionRule rule : rules) {
-        if (rule.matches(normalized)) {
+        if (rule.matches(normalized.get())) {
           findings.add(new ScanResult.Finding(rule.id(), rule.severity(), path));
         }
       }

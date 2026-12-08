@@ -35,6 +35,7 @@ import io.github.tikyparkinson.mcpguardrails.ratelimit.adapter.in.chain.RateLimi
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -181,6 +182,53 @@ class GuardrailsStarterAutoConfigurationTest {
               assertTrue(
                   context.getBean(AuditLogStorePort.class).findRecent(10).stream()
                       .anyMatch(event -> event.type() == AuditEventType.TOOL_INVOKED));
+            });
+  }
+
+  @Test
+  void shouldRemovePrivateKeyFromTextAndResourceWhenToolReturnsCompletePem() {
+    String pem =
+        "before\n-----BEGIN PRIVATE KEY-----\n  \t\n  c3ludGhldGljLWtleQ==\n"
+            + "-----END PRIVATE KEY-----\nafter";
+    var resource =
+        new McpSchema.EmbeddedResource(
+            null, new McpSchema.TextResourceContents("file:///key.pem", "text/plain", pem, null));
+    var raw =
+        McpSchema.CallToolResult.builder()
+            .content(List.of(new McpSchema.TextContent(pem), resource))
+            .build();
+
+    runner
+        .withConfiguration(AutoConfigurations.of(GuardrailsCredentialLeakAutoConfiguration.class))
+        .withBean(
+            McpServerFeatures.SyncToolSpecification.class,
+            () ->
+                McpServerFeatures.SyncToolSpecification.builder()
+                    .tool(McpSchema.Tool.builder("read_file").build())
+                    .callHandler((exchange, request) -> raw)
+                    .build())
+        .run(
+            context -> {
+              var spec = context.getBean(McpServerFeatures.SyncToolSpecification.class);
+              var exchange = mock(McpSyncServerExchange.class);
+              when(exchange.getClientInfo())
+                  .thenReturn(new McpSchema.Implementation("test-agent", "1.0"));
+
+              var response =
+                  spec.callHandler()
+                      .apply(exchange, new McpSchema.CallToolRequest("read_file", Map.of()));
+
+              String expected = "before\n[REDACTED:private-key-block]\nafter";
+              assertFalse(response.isError());
+              assertEquals(
+                  expected,
+                  assertInstanceOf(McpSchema.TextContent.class, response.content().get(0)).text());
+              var embedded =
+                  assertInstanceOf(McpSchema.EmbeddedResource.class, response.content().get(1));
+              assertEquals(
+                  expected,
+                  assertInstanceOf(McpSchema.TextResourceContents.class, embedded.resource())
+                      .text());
             });
   }
 

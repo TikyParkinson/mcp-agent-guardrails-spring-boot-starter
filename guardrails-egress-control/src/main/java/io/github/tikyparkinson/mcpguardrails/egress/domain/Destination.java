@@ -47,12 +47,15 @@ public record Destination(String value) {
 
   static String normalize(String host) {
     String normalized = host.strip().toLowerCase(Locale.ROOT);
+    int start = 0;
+    int end = normalized.length();
     if (normalized.startsWith("[") && normalized.endsWith("]")) {
-      normalized = normalized.substring(1, normalized.length() - 1);
+      start++;
+      end--;
     }
-    while (normalized.endsWith(".")) {
-      normalized = normalized.substring(0, normalized.length() - 1);
+    while (end > start && normalized.charAt(end - 1) == '.') {
+      end--;
     }
-    return normalized;
+    return normalized.substring(start, end);
   }
 }

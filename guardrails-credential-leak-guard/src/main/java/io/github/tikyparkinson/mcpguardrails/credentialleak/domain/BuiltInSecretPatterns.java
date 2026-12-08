@@ -19,6 +19,8 @@ import static io.github.tikyparkinson.mcpguardrails.credentialleak.domain.Secret
 import static io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretSeverity.SUSPECTED;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * The default detection set: eleven patterns covering the credential formats that actually travel
@@ -29,6 +31,35 @@ import java.util.List;
  * a {@code secretGroup} so redaction removes the value and leaves the key readable.
  */
 public final class BuiltInSecretPatterns {
+
+  static final String PRIVATE_KEY_LABEL = "(?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY";
+  static final SecretPattern PRIVATE_KEY =
+      SecretPattern.of("private-key-block", "-----BEGIN " + PRIVATE_KEY_LABEL + "-----", CONFIRMED);
+
+  private static final String JWT_PREFIX = "eyJ";
+  private static final String BASE64URL = "[A-Za-z0-9_-]";
+  private static final String JWT_SEGMENT = JWT_PREFIX + BASE64URL + "{8,}";
+
+  static final SecretPattern JWT =
+      SecretPattern.of(
+          "jwt", JWT_SEGMENT + "\\." + JWT_SEGMENT + "\\." + BASE64URL + "{8,}", CONFIRMED);
+
+  static final Pattern JWT_CANDIDATE =
+      Pattern.compile(JWT_PREFIX + BASE64URL + "*+", JWT.pattern().flags());
+  private static final String CONNECTION_SCHEME =
+      "(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis|amqp)://";
+
+  // Keep the username in a lookahead so an inner scheme can still be considered after failure.
+  private static final Pattern CONNECTION_PREFIX =
+      Pattern.compile(CONNECTION_SCHEME + "(?=([^:/\\s]++:))", Pattern.CASE_INSENSITIVE);
+
+  // Preserve the public regex and its capture groups; internal scans use the cursor below.
+  private static final SecretPattern CONNECTION_PASSWORD =
+      SecretPattern.of(
+          "connection-string-password",
+          "(" + CONNECTION_SCHEME + "[^:/\\s]+:)([^@\\s]+)(?=@)",
+          CONFIRMED,
+          2);
 
   private static final List<SecretPattern> DEFAULTS =
       List.of(
@@ -42,21 +73,9 @@ public final class BuiltInSecretPatterns {
           SecretPattern.of("github-token", "gh[pousr]_[A-Za-z0-9]{36,}", CONFIRMED),
           SecretPattern.of("slack-token", "xox[baprs]-[A-Za-z0-9-]{10,}", CONFIRMED),
           SecretPattern.of("google-api-key", "AIza[0-9A-Za-z_-]{35}", CONFIRMED),
-          SecretPattern.of(
-              "jwt", "eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", CONFIRMED),
-          SecretPattern.of(
-              "private-key-block",
-              "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"
-                  + "(?:[\\r\\n]++(?:(?:Proc-Type|DEK-Info):[^\\r\\n]++[\\r\\n]++)*+"
-                  + "(?:[A-Za-z0-9+/=]++(?=[ \\t]*(?:[\\r\\n]|$))[\\r\\n]*+)++"
-                  + "(?:-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----)?)?",
-              CONFIRMED),
-          SecretPattern.of(
-              "connection-string-password",
-              "((?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis|amqp)://[^:/\\s]+:)"
-                  + "([^@\\s]+)(?=@)",
-              CONFIRMED,
-              2),
+          JWT,
+          PRIVATE_KEY,
+          CONNECTION_PASSWORD,
           SecretPattern.of("bearer-token", "(bearer\\s+)([A-Za-z0-9._~+/-]{16,})", CONFIRMED, 2),
           SecretPattern.of(
               "credential-assignment",
@@ -66,6 +85,12 @@ public final class BuiltInSecretPatterns {
               2));
 
   private BuiltInSecretPatterns() {}
+
+  static Optional<SecretMatches> connectionMatches(SecretPattern pattern, String text) {
+    return CONNECTION_PASSWORD.equals(pattern)
+        ? Optional.of(new ConnectionPasswordMatches(CONNECTION_PREFIX.matcher(text), text))
+        : Optional.empty();
+  }
 
   /** The eleven built-in patterns, in evaluation order. */
   public static List<SecretPattern> defaults() {

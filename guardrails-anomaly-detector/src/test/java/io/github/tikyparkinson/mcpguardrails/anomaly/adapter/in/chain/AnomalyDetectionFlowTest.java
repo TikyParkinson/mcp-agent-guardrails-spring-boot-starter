@@ -18,18 +18,24 @@ package io.github.tikyparkinson.mcpguardrails.anomaly.adapter.in.chain;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import io.github.tikyparkinson.mcpguardrails.anomaly.adapter.out.history.InMemoryInvocationHistoryAdapter;
+import io.github.tikyparkinson.mcpguardrails.anomaly.application.port.out.InvocationHistoryPort;
 import io.github.tikyparkinson.mcpguardrails.anomaly.application.usecase.DetectAnomalyService;
 import io.github.tikyparkinson.mcpguardrails.anomaly.infrastructure.GuardrailsAnomalyProperties;
+import io.github.tikyparkinson.mcpguardrails.core.application.usecase.GuardrailChain;
 import io.github.tikyparkinson.mcpguardrails.core.domain.AgentId;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Allow;
+import io.github.tikyparkinson.mcpguardrails.core.domain.Deny;
 import io.github.tikyparkinson.mcpguardrails.core.domain.Escalate;
 import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -150,6 +156,43 @@ class AnomalyDetectionFlowTest {
     // the agent looking like a newcomer
     Escalate escalate = assertInstanceOf(Escalate.class, last);
     assertTrue(escalate.reason().contains("repetition-loop"), escalate.reason());
+  }
+
+  @Test
+  void shouldEscalateWhenRecentHistoryIsCompactedAndResumeNoveltyChecksAfterward() {
+    GuardrailsAnomalyProperties properties =
+        new GuardrailsAnomalyProperties(
+            true, Duration.ofMinutes(1), 5, 2, 2L, Duration.ofMinutes(30), 2);
+    AnomalyGuardrail guardrail = wiring(properties);
+
+    guardrail.evaluate(context("lookup", Map.of("page", 1), 0));
+    guardrail.evaluate(context("lookup", Map.of("page", 2), 1));
+    assertInstanceOf(Allow.class, guardrail.evaluate(context("report", Map.of(), 100)));
+    assertInstanceOf(Escalate.class, guardrail.evaluate(context("export", Map.of("page", 1), 101)));
+
+    Escalate compacted =
+        assertInstanceOf(
+            Escalate.class, guardrail.evaluate(context("export", Map.of("page", 2), 102)));
+    assertTrue(compacted.reason().contains("history-window-compacted"), compacted.reason());
+
+    assertInstanceOf(Allow.class, guardrail.evaluate(context("search", Map.of(), 200)));
+    Escalate burst =
+        assertInstanceOf(Escalate.class, guardrail.evaluate(context("summarize", Map.of(), 201)));
+    assertTrue(burst.reason().contains("novel-tool-burst"), burst.reason());
+  }
+
+  @Test
+  void shouldDenyWithoutWritingHistoryWhenCanonicalizationExceedsItsBudget() {
+    InvocationHistoryPort history = mock(InvocationHistoryPort.class);
+    GuardrailChain chain =
+        new GuardrailChain(
+            List.of(new AnomalyGuardrail(new DetectAnomalyService(history, DEFAULTS.toPolicy()))));
+    ToolInvocationContext invocation = context("search", Map.of("q", "x".repeat(1024 * 1024)), 0);
+
+    Deny deny = assertInstanceOf(Deny.class, chain.evaluate(invocation).finalDecision());
+
+    assertEquals("guardrail anomaly-detector failed: InspectionException", deny.reason());
+    verifyNoInteractions(history);
   }
 
   private static AnomalyGuardrail wiring(GuardrailsAnomalyProperties properties) {

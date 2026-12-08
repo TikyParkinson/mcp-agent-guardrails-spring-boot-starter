@@ -17,6 +17,7 @@ package io.github.tikyparkinson.mcpguardrails.credentialleak.domain;
 
 import io.github.tikyparkinson.mcpguardrails.core.domain.ScanBudget;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -27,7 +28,8 @@ import java.util.Objects;
  *
  * <p>The walk is bounded by a {@link ScanBudget}. Running out of it does not mean the arguments are
  * clean — it means part of them was never seen — so the result says so and the guardrail denies.
- * Non-string leaves (numbers, booleans, nulls) carry no credential and are skipped.
+ * The root map is the entry point; each key, value (including containers and non-string leaves),
+ * and decoded span uses one node. Non-string leaves emit no text.
  *
  * <p>Map keys are scanned as well as map values: a credential used as a field name is still a
  * credential sitting in the arguments. Text that turns out to be Base64 is emitted twice, once as
@@ -56,6 +58,7 @@ public final class ValueFlattener {
   private static final class Walk {
     private final ScanBudget budget;
     private final List<FlattenedValue> sink = new ArrayList<>();
+    private int visited;
     private boolean complete = true;
     private boolean embeddedBudgetExceeded;
 
@@ -63,24 +66,18 @@ public final class ValueFlattener {
       this.budget = budget;
     }
 
-    private boolean exhausted() {
-      if (sink.size() >= budget.maxNodes()) {
+    private boolean tryVisit() {
+      if (visited == budget.maxNodes()) {
         complete = false;
-        return true;
+        return false;
       }
-      return false;
-    }
-
-    private void add(FlattenedValue value) {
-      sink.add(value);
+      visited++;
+      return true;
     }
 
     private void collect(String path, Object value, int depth) {
       if (depth > budget.maxDepth()) {
         complete = false;
-        return;
-      }
-      if (exhausted()) {
         return;
       }
       switch (value) {
@@ -101,14 +98,14 @@ public final class ValueFlattener {
      * discarded, never recorded, exactly like the original.
      */
     private void collectText(String path, String text) {
-      add(new FlattenedValue(path, text));
+      sink.add(new FlattenedValue(path, text));
       Base64Decoder.EmbeddedScan scan = Base64Decoder.scanEmbedded(text);
       embeddedBudgetExceeded |= !scan.complete();
       for (Base64Decoder.DecodedSpan span : scan.spans()) {
-        if (exhausted()) {
+        if (!tryVisit()) {
           return;
         }
-        add(new FlattenedValue(path + "(base64)", span.decodedText()));
+        sink.add(new FlattenedValue(path + "(base64)", span.decodedText()));
       }
     }
 
@@ -121,26 +118,32 @@ public final class ValueFlattener {
      */
     private void collectMap(String path, Map<?, ?> map, int depth) {
       int keyIndex = 0;
-      for (Map.Entry<?, ?> entry : map.entrySet()) {
-        if (exhausted()) {
+      Iterator<? extends Map.Entry<?, ?>> entries = map.entrySet().iterator();
+      while (entries.hasNext()) {
+        if (!tryVisit()) {
           return;
         }
-        Object key = entry.getKey();
-        String childPath = path + "{value#" + keyIndex + "}";
-        if (key instanceof String text) {
+        Map.Entry<?, ?> entry = entries.next();
+        if (entry.getKey() instanceof String text) {
           collectText(path + "{key#" + keyIndex + "}", text);
         }
-        collect(childPath, entry.getValue(), depth + 1);
+        if (!tryVisit()) {
+          return;
+        }
+        collect(path + "{value#" + keyIndex + "}", entry.getValue(), depth + 1);
         keyIndex++;
       }
     }
 
     private void collectList(String path, List<?> list, int depth) {
-      for (int index = 0; index < list.size(); index++) {
-        if (exhausted()) {
+      int index = 0;
+      Iterator<?> elements = list.iterator();
+      while (elements.hasNext()) {
+        if (!tryVisit()) {
           return;
         }
-        collect(path + "[" + index + "]", list.get(index), depth + 1);
+        collect(path + "[" + index + "]", elements.next(), depth + 1);
+        index++;
       }
     }
   }

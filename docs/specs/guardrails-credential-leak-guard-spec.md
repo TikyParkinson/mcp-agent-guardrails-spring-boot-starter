@@ -254,8 +254,8 @@ el escaneo está incompleto, aunque los primeros candidatos no se hayan podido d
 Llegar al límite sin otro candidato no hace que el escaneo quede incompleto.
 
 - En argumentos, agotar este límite produce `Deny`, aun si un hallazgo anterior habría
-  producido `Escalate`. Se conserva la prioridad de hallazgos para los límites de nodos y
-  profundidad descrita en la especificación de presupuestos de escaneo.
+  producido `Escalate`. Los límites de nodos y profundidad también producen `Deny`; cuando
+  hay hallazgos, se conserva su motivo según la especificación de presupuestos de escaneo.
 - En resultados, una inspección incompleta de texto o contenido estructurado produce `Block`,
   incluso si la política permite redactar el texto.
 
@@ -292,7 +292,19 @@ Paquete `credentialleak.adapter.in.chain`.
   3. Si no, y `textFindings` está vacío ⇒ `PassThrough`.
   4. Si hay `textFindings` ⇒ acción configurada `onOutputText` (default `REDACT`):
      - `REDACT` ⇒ `Redact(redaction.sanitizedContents(), "<patternId@location>, …")`;
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a863deded143cfb32a07331b1bd75c9d9fa2c55ed7ed891b9fc260314627384a -->
+
      - `BLOCK` ⇒ `Block(...)` con el mismo detalle.
+
+Para el patrón integrado `private-key-block`, la cabecera sigue bastando para detectar
+una credencial. En la salida textual se elimina toda la región hasta el cierre del mismo
+tipo, incluida la información entre delimitadores, con independencia de la indentación o
+las líneas en blanco. Si falta un cierre compatible o se encuentra otra cabecera antes
+del cierre, el resultado se bloquea incluso con `REDACT`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### 5.3 Adapter-out: `InMemorySecretPatternSetAdapter`
 

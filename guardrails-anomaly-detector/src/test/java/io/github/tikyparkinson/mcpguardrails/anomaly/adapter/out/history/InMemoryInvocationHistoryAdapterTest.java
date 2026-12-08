@@ -16,6 +16,7 @@
 package io.github.tikyparkinson.mcpguardrails.anomaly.adapter.out.history;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -98,6 +99,24 @@ class InMemoryInvocationHistoryAdapterTest {
     assertEquals(10L, history.invocationsBeforeWindow());
     assertEquals(10, history.toolsBeforeWindow().size());
     assertTrue(history.toolsBeforeWindow().contains("tool0"));
+  }
+
+  @Test
+  void shouldExcludeFoldedSummaryWhenItsNewestRecordIsAtTheWindowStart() {
+    InMemoryInvocationHistoryAdapter adapter = new InMemoryInvocationHistoryAdapter(HALF_HOUR, 1);
+    adapter.append(invocationAt("recent", 60));
+    adapter.append(invocationAt("older", 0));
+    adapter.append(invocationAt("current", 70));
+
+    AgentHistory overlapping = adapter.historyOf("agent", START.plusSeconds(60));
+    assertTrue(overlapping.windowCompacted());
+    assertEquals(Set.of(), overlapping.toolsBeforeWindow());
+    assertEquals(0L, overlapping.invocationsBeforeWindow());
+
+    AgentHistory afterCompaction = adapter.historyOf("agent", START.plusSeconds(61));
+    assertFalse(afterCompaction.windowCompacted());
+    assertEquals(Set.of("recent", "older"), afterCompaction.toolsBeforeWindow());
+    assertEquals(2L, afterCompaction.invocationsBeforeWindow());
   }
 
   @Test

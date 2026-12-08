@@ -72,21 +72,25 @@ public final class CredentialLeakGuardrail implements Guardrail {
     if (result.embeddedBudgetExceeded()) {
       return new Deny("tool arguments exceeded the embedded Base64 credential scan limit");
     }
+    // Approval would run the original arguments, including any parts we did not inspect.
+    if (!result.complete()) {
+      return new Deny(
+          result.clean() ? "tool arguments too large to scan for credentials" : reasonFor(result));
+    }
     if (result.clean()) {
-      // Nothing matched is not the same as nothing being there. When the walk ran out of budget
-      // part of the arguments was never looked at, and answering Allow would claim otherwise.
-      return result.complete()
-          ? new Allow()
-          : new Deny("tool arguments too large to scan for credentials");
+      return new Allow();
     }
     SecretSeverity severity = result.highestSeverity().orElseThrow();
     InputAction action = severity == SecretSeverity.CONFIRMED ? onConfirmed : onSuspected;
-    String reason =
-        "credential detected in tool arguments (%s)".formatted(describe(result.findings()));
+    String reason = reasonFor(result);
     return switch (action) {
       case DENY -> new Deny(reason);
       case ESCALATE -> new Escalate(reason);
     };
+  }
+
+  private static String reasonFor(SecretScanResult result) {
+    return "credential detected in tool arguments (%s)".formatted(describe(result.findings()));
   }
 
   static String describe(List<SecretFinding> findings) {

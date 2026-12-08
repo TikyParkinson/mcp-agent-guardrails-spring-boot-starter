@@ -9,10 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:24513b4ecfdd6fb8a9e54c283e7627def5381fc135a42dfde42110dbb52a849d -->
+<!-- coderabbit-ai-generated-section:v1:d54d940a80d9a46e5e73ef3a3ed77564263a4767987b027f93221f4571f9edd2 -->
 
 ### Fixed
 - `credential-leak`: deny calls and block results when embedded Base64 inspection cannot finish
+- `credential-leak`: redact complete PEM private keys with indented or blank lines and block results when the key boundary is uncertain
+- `trifecta-correlator`: preserve the latest session activity when invocations are processed out of order
+- `anomaly-detector`: escalate when history compaction makes tool novelty unverifiable
+- `egress-control`: remove trailing dots from destination hosts in a single pass
+- `credential-leak`: enforce the scan node budget for containers and non-string values
+- `credential-leak`: redact the full span of overlapping secret matches in tool results
+- `credential-leak`: deny tool calls when argument scanning is incomplete
+- `injection-guard`: bound markup stripping work during outbound result inspection
+- `credential-leak`: bound built-in JWT matching work on tool arguments and results
+- `credential-leak`: bound connection password matching to linear work per string
+- `injection-guard`: bound Unicode normalization work and block incomplete inspection
+- `anomaly-detector`: bound argument fingerprint rendering and reject cycles encountered during inspection
 - `guardrails`: isolate approved tool execution and queue approval audit events asynchronously
 
 <!-- /coderabbit-ai-generated:v1 -->

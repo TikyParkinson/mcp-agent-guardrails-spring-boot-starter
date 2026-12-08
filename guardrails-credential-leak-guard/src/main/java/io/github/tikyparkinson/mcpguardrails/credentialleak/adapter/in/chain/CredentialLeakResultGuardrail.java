@@ -61,7 +61,7 @@ public final class CredentialLeakResultGuardrail implements ResultGuardrail {
       return new Block("tool structured result could not be fully scanned for credentials");
     }
     if (!redaction.textScanComplete()) {
-      return new Block("tool result text exceeded the embedded Base64 credential scan limit");
+      return new Block("tool result text could not be fully scanned or safely redacted");
     }
     if (redaction.textFindings().isEmpty()) {
       return new PassThrough();

@@ -32,6 +32,7 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.ToolResultContext;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.in.RedactToolResultUseCase;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.in.ResultRedaction;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.usecase.RedactToolResultService;
+import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.BuiltInSecretPatterns;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretFinding;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretPattern;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretSeverity;
@@ -93,6 +94,54 @@ class CredentialLeakResultGuardrailTest {
     Redact redact = assertInstanceOf(Redact.class, decision);
     assertEquals(List.of("API_KEY=[REDACTED:openai-api-key]"), redact.sanitizedContents());
     assertEquals("openai-api-key@result.text[0]", redact.reason());
+  }
+
+  @Test
+  void shouldRedactWholePrivateKeyWhenBodyLinesHaveWhitespace() {
+    String text =
+        "before\r\n-----BEGIN RSA PRIVATE KEY----- \r\n \t\r\n"
+            + "  c3ludGhldGljLWtleS1saW5l \r\n\tZmFrZS1rZXk=\r\n"
+            + "  -----END RSA PRIVATE KEY-----\r\nafter";
+
+    Redact decision = assertInstanceOf(Redact.class, inspectWithBuiltInPatterns(text));
+
+    assertEquals(
+        List.of("before\r\n[REDACTED:private-key-block]\r\nafter"), decision.sanitizedContents());
+  }
+
+  @Test
+  void shouldBlockUnderRedactPolicyWhenPrivateKeyFooterDoesNotMatch() {
+    String text =
+        "-----BEGIN RSA PRIVATE KEY-----\n  c3ludGhldGljLWtleQ==\n"
+            + "-----END EC PRIVATE KEY-----";
+
+    Block decision = assertInstanceOf(Block.class, inspectWithBuiltInPatterns(text));
+
+    assertFalse(decision.reason().contains("c3ludGhldGljLWtleQ"));
+  }
+
+  private static ResultDecision inspectWithBuiltInPatterns(String text) {
+    var service = new RedactToolResultService(BuiltInSecretPatterns::defaults);
+    var guardrail = new CredentialLeakResultGuardrail(service, OutputAction.REDACT);
+    return guardrail.inspect(CONTEXT.withTextContents(List.of(text)));
+  }
+
+  @Test
+  void shouldRedactEntireManagedSecretWhenFormatDetectorMatchesOnlyPart() {
+    String value = "fixtureToken.extra";
+    SecretPattern format =
+        SecretPattern.of("format", "token=(fixtureToken)", SecretSeverity.CONFIRMED, 1);
+    SecretPattern managed = SecretPattern.ofLiteral("managed", value, SecretSeverity.CONFIRMED);
+    CredentialLeakResultGuardrail guardrail =
+        new CredentialLeakResultGuardrail(
+            new RedactToolResultService(() -> List.of(format, managed)), OutputAction.REDACT);
+
+    Redact redact =
+        assertInstanceOf(
+            Redact.class,
+            guardrail.inspect(CONTEXT.withTextContents(List.of("token=" + value + " end"))));
+
+    assertEquals(List.of("token=[REDACTED:format] end"), redact.sanitizedContents());
   }
 
   @Test
@@ -192,7 +241,7 @@ class CredentialLeakResultGuardrailTest {
             false);
 
     assertEquals(
-        new Block("tool result text exceeded the embedded Base64 credential scan limit"),
+        new Block("tool result text could not be fully scanned or safely redacted"),
         inspectingGuardrail().inspect(context));
   }
 

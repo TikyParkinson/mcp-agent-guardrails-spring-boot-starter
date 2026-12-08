@@ -79,11 +79,11 @@ public final class ToolPoisoningScanner {
     Objects.requireNonNull(definition, "definition");
     Objects.requireNonNull(budget, "budget");
     Walk walk = new Walk(budget);
-    walk.inspectString(definition.title());
-    walk.inspectString(definition.description());
-    walk.inspectMap(definition.inputSchema(), 0);
-    walk.inspectMap(definition.outputSchema(), 0);
-    walk.inspectMap(definition.annotations(), 0);
+    walk.inspectValue(definition.title(), 0);
+    walk.inspectValue(definition.description(), 0);
+    walk.inspectValue(definition.inputSchema(), 0);
+    walk.inspectValue(definition.outputSchema(), 0);
+    walk.inspectValue(definition.annotations(), 0);
     if (!walk.complete) {
       walk.matched.add(DEFINITION_TOO_LARGE_RULE);
     }
@@ -104,22 +104,15 @@ public final class ToolPoisoningScanner {
       this.budget = budget;
     }
 
-    private boolean exhausted() {
-      if (visited >= budget.maxNodes()) {
-        complete = false;
-        return true;
-      }
-      return false;
-    }
-
     private void inspectValue(Object value, int depth) {
-      if (depth > budget.maxDepth()) {
+      if (!complete) {
+        return;
+      }
+      if (depth > budget.maxDepth() || visited == budget.maxNodes()) {
         complete = false;
         return;
       }
-      if (exhausted()) {
-        return;
-      }
+      visited++;
       switch (value) {
         case String text -> inspectString(text);
         case Map<?, ?> map -> inspectMap(map, depth);
@@ -132,22 +125,20 @@ public final class ToolPoisoningScanner {
 
     private void inspectMap(Map<?, ?> map, int depth) {
       for (Map.Entry<?, ?> entry : map.entrySet()) {
-        if (exhausted()) {
+        inspectValue(entry.getKey() instanceof String key ? key : null, depth);
+        inspectValue(entry.getValue(), depth + 1);
+        if (!complete) {
           return;
         }
-        if (entry.getKey() instanceof String key) {
-          inspectString(key);
-        }
-        inspectValue(entry.getValue(), depth + 1);
       }
     }
 
     private void inspectList(List<?> list, int depth) {
       for (Object item : list) {
-        if (exhausted()) {
+        inspectValue(item, depth + 1);
+        if (!complete) {
           return;
         }
-        inspectValue(item, depth + 1);
       }
     }
 
@@ -155,7 +146,6 @@ public final class ToolPoisoningScanner {
       if (text.isEmpty()) {
         return;
       }
-      visited++;
       if (containsHiddenUnicodeControl(text)) {
         matched.add(HIDDEN_UNICODE_RULE);
       }

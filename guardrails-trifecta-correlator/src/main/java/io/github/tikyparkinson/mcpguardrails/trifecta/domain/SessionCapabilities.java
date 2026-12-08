@@ -55,7 +55,8 @@ public record SessionCapabilities(
     Set<Capability> merged = EnumSet.noneOf(Capability.class);
     merged.addAll(capabilities);
     merged.addAll(added);
-    return new SessionCapabilities(merged, startedAt, at);
+    Instant latest = at.isAfter(lastSeenAt) ? at : lastSeenAt;
+    return new SessionCapabilities(merged, startedAt, latest);
   }
 
   /** True when all three legs are present. */

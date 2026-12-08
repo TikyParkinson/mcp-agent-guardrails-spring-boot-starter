@@ -42,6 +42,14 @@ public class GuardrailsAnomalyAutoConfiguration {
   @Bean
   @ConditionalOnMissingBean
   public InvocationHistoryPort invocationHistoryPort(GuardrailsAnomalyProperties properties) {
+    if (properties.enabled() && properties.maxRecordsPerAgent() < properties.repeatThreshold()) {
+      throw new IllegalArgumentException(
+          "mcp.guardrails.anomaly.max-records-per-agent ("
+              + properties.maxRecordsPerAgent()
+              + ") must be at least mcp.guardrails.anomaly.repeat-threshold ("
+              + properties.repeatThreshold()
+              + ")");
+    }
     return new InMemoryInvocationHistoryAdapter(
         properties.retention(), properties.maxRecordsPerAgent());
   }

@@ -18,7 +18,10 @@ package io.github.tikyparkinson.mcpguardrails.credentialleak.domain;
 import java.util.List;
 import java.util.Objects;
 
-/** A sanitized text and its findings; the text is empty if inspection could not finish. */
+/**
+ * Sanitized text and its findings. If inspection could not finish or a credential could not be
+ * bounded, the input text is discarded and {@code complete} is false: the result must be blocked.
+ */
 public record RedactedText(String sanitizedText, List<SecretFinding> findings, boolean complete) {
 
   public RedactedText {

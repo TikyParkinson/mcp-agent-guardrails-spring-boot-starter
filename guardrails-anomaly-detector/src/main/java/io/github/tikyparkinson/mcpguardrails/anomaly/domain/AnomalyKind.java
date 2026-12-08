@@ -15,8 +15,12 @@
  */
 package io.github.tikyparkinson.mcpguardrails.anomaly.domain;
 
-/** Which heuristic fired. The name reaches the escalation reason, so it is part of the contract. */
+/**
+ * What triggered the escalation. The name reaches the escalation reason, so it is part of the
+ * contract.
+ */
 public enum AnomalyKind {
   REPETITION_LOOP,
-  NOVEL_TOOL_BURST
+  NOVEL_TOOL_BURST,
+  HISTORY_WINDOW_COMPACTED
 }

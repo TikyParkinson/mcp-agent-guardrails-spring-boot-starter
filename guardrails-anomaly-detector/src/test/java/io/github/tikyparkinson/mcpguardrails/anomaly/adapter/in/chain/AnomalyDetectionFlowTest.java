@@ -159,6 +159,29 @@ class AnomalyDetectionFlowTest {
   }
 
   @Test
+  void shouldEscalateWhenRecentHistoryIsCompactedAndResumeNoveltyChecksAfterward() {
+    GuardrailsAnomalyProperties properties =
+        new GuardrailsAnomalyProperties(
+            true, Duration.ofMinutes(1), 5, 2, 2L, Duration.ofMinutes(30), 2);
+    AnomalyGuardrail guardrail = wiring(properties);
+
+    guardrail.evaluate(context("lookup", Map.of("page", 1), 0));
+    guardrail.evaluate(context("lookup", Map.of("page", 2), 1));
+    assertInstanceOf(Allow.class, guardrail.evaluate(context("report", Map.of(), 100)));
+    assertInstanceOf(Escalate.class, guardrail.evaluate(context("export", Map.of("page", 1), 101)));
+
+    Escalate compacted =
+        assertInstanceOf(
+            Escalate.class, guardrail.evaluate(context("export", Map.of("page", 2), 102)));
+    assertTrue(compacted.reason().contains("history-window-compacted"), compacted.reason());
+
+    assertInstanceOf(Allow.class, guardrail.evaluate(context("search", Map.of(), 200)));
+    Escalate burst =
+        assertInstanceOf(Escalate.class, guardrail.evaluate(context("summarize", Map.of(), 201)));
+    assertTrue(burst.reason().contains("novel-tool-burst"), burst.reason());
+  }
+
+  @Test
   void shouldDenyWithoutWritingHistoryWhenCanonicalizationExceedsItsBudget() {
     InvocationHistoryPort history = mock(InvocationHistoryPort.class);
     GuardrailChain chain =

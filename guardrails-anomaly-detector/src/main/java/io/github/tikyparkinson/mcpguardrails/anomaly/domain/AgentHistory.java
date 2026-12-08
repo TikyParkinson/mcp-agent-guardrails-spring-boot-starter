@@ -26,11 +26,21 @@ import java.util.Set;
  * @param toolsBeforeWindow tools the agent used before the window — its baseline
  * @param invocationsBeforeWindow how many invocations make up that baseline, so the heuristics can
  *     stay quiet until there is something to compare against
+ * @param windowCompacted whether count compaction removed records inside the analysis window; the
+ *     baseline may also be incomplete if the compacted summary straddles the window start
  */
 public record AgentHistory(
     List<InvocationRecord> withinWindow,
     Set<String> toolsBeforeWindow,
-    long invocationsBeforeWindow) {
+    long invocationsBeforeWindow,
+    boolean windowCompacted) {
+
+  public AgentHistory(
+      List<InvocationRecord> withinWindow,
+      Set<String> toolsBeforeWindow,
+      long invocationsBeforeWindow) {
+    this(withinWindow, toolsBeforeWindow, invocationsBeforeWindow, false);
+  }
 
   public AgentHistory {
     withinWindow = List.copyOf(Objects.requireNonNull(withinWindow, "withinWindow"));

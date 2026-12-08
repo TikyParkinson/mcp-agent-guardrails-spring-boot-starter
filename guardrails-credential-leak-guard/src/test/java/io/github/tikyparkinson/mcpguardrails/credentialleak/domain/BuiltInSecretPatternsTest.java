@@ -137,7 +137,7 @@ class BuiltInSecretPatternsTest {
   }
 
   @Test
-  void shouldRedactTruncatedPemBodyWithoutEatingFollowingProse() {
+  void shouldReportIncompleteRedactionWhenPemFooterIsMissing() {
     // given: a PEM key truncated before its END footer, followed by prose
     String truncated =
         """
@@ -149,8 +149,8 @@ class BuiltInSecretPatternsTest {
     RedactedText redacted = redact(truncated);
 
     // then
-    assertEquals(
-        "[REDACTED:private-key-block]ordinary trailing sentence", redacted.sanitizedText());
+    assertFalse(redacted.complete());
+    assertEquals("[REDACTED:private-key-block]", redacted.sanitizedText());
     assertFalse(redacted.sanitizedText().contains("b3BlbnNzaC1rZXktdjE"));
   }
 
@@ -162,8 +162,10 @@ class BuiltInSecretPatternsTest {
     // when
     RedactedText redacted = redact(hostile);
 
-    // then: still detects the header cleanly in linear time
+    // then: still detects the header and does not keep the unbounded body
     assertEquals(1, redacted.findings().size());
+    assertFalse(redacted.complete());
+    assertEquals("[REDACTED:private-key-block]", redacted.sanitizedText());
   }
 
   @Test

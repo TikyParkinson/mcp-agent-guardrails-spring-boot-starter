@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Replaces every detected secret with {@code [REDACTED:<patternId>]}, keeping no character of the
@@ -27,10 +28,21 @@ import java.util.regex.Matcher;
  * <p>Only the {@code secretGroup} of each pattern is replaced, so the key in front of the value
  * survives: {@code DB_PASSWORD=hunter2000} becomes {@code
  * DB_PASSWORD=[REDACTED:credential-assignment]} instead of {@code DB_[REDACTED:…]}. The text is
- * rewritten pattern by pattern, so later patterns see what the earlier ones already sanitized and
- * cannot match a value that is already gone.
+ * rewritten pattern by pattern, after redacting any built-in PEM blocks, so later patterns see what
+ * the earlier ones already sanitized and cannot match a value that is already gone.
  */
 public final class SecretRedactor {
+
+  private static final Pattern PRIVATE_KEY_BOUNDARY =
+      Pattern.compile(
+          "-----BEGIN ("
+              + BuiltInSecretPatterns.PRIVATE_KEY_LABEL
+              + ")-----"
+              + "|(?m:^[ \\t]*+-----END ("
+              + BuiltInSecretPatterns.PRIVATE_KEY_LABEL
+              + ")-----)"
+              + "(?=[ \\t]*+(?:[\\r\\n]|\\z))",
+          Pattern.CASE_INSENSITIVE);
 
   private SecretRedactor() {}
 
@@ -44,7 +56,19 @@ public final class SecretRedactor {
     }
     String current = text;
     List<SecretFinding> findings = new ArrayList<>();
+    // Inspect PEM boundaries before any other pattern can rewrite part of the envelope.
+    if (patterns.contains(BuiltInSecretPatterns.PRIVATE_KEY)) {
+      RedactedText pem = redactPrivateKeys(current, location);
+      if (!pem.complete()) {
+        return pem;
+      }
+      current = pem.sanitizedText();
+      findings.addAll(pem.findings());
+    }
     for (SecretPattern pattern : patterns) {
+      if (pattern.equals(BuiltInSecretPatterns.PRIVATE_KEY)) {
+        continue;
+      }
       RedactedText step = apply(pattern, current, location);
       current = step.sanitizedText();
       findings.addAll(step.findings());
@@ -52,6 +76,29 @@ public final class SecretRedactor {
     RedactedText decodedStep = redactEncodedSpans(current, patterns, location);
     findings.addAll(decodedStep.findings());
     return new RedactedText(decodedStep.sanitizedText(), findings);
+  }
+
+  private static RedactedText redactPrivateKeys(String text, String location) {
+    Matcher boundary = PRIVATE_KEY_BOUNDARY.matcher(text);
+    SecretPattern pem = BuiltInSecretPatterns.PRIVATE_KEY;
+    StringBuilder sanitized = new StringBuilder();
+    List<SecretFinding> findings = new ArrayList<>();
+    int copiedUpTo = 0;
+    while (boundary.find()) {
+      String label = boundary.group(1);
+      if (label == null) {
+        continue;
+      }
+      sanitized.append(text, copiedUpTo, boundary.start()).append(marker(pem.id()));
+      findings.add(new SecretFinding(pem.id(), pem.severity(), location));
+      // Never cross a second opening delimiter or accept a footer for a different key type.
+      if (!boundary.find() || !label.equalsIgnoreCase(boundary.group(2))) {
+        return new RedactedText(marker(pem.id()), findings, false);
+      }
+      copiedUpTo = boundary.end();
+    }
+    sanitized.append(text, copiedUpTo, text.length());
+    return new RedactedText(sanitized.toString(), findings);
   }
 
   private static RedactedText redactEncodedSpans(

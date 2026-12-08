@@ -30,6 +30,10 @@ import java.util.List;
  */
 public final class BuiltInSecretPatterns {
 
+  static final String PRIVATE_KEY_LABEL = "(?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY";
+  static final SecretPattern PRIVATE_KEY =
+      SecretPattern.of("private-key-block", "-----BEGIN " + PRIVATE_KEY_LABEL + "-----", CONFIRMED);
+
   private static final List<SecretPattern> DEFAULTS =
       List.of(
           SecretPattern.of("aws-access-key-id", "AKIA[0-9A-Z]{16}", CONFIRMED),
@@ -44,13 +48,7 @@ public final class BuiltInSecretPatterns {
           SecretPattern.of("google-api-key", "AIza[0-9A-Za-z_-]{35}", CONFIRMED),
           SecretPattern.of(
               "jwt", "eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", CONFIRMED),
-          SecretPattern.of(
-              "private-key-block",
-              "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"
-                  + "(?:[\\r\\n]++(?:(?:Proc-Type|DEK-Info):[^\\r\\n]++[\\r\\n]++)*+"
-                  + "(?:[A-Za-z0-9+/=]++(?=[ \\t]*(?:[\\r\\n]|$))[\\r\\n]*+)++"
-                  + "(?:-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----)?)?",
-              CONFIRMED),
+          PRIVATE_KEY,
           SecretPattern.of(
               "connection-string-password",
               "((?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis|amqp)://[^:/\\s]+:)"

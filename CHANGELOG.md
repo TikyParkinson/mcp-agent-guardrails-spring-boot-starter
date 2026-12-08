@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `credential-leak`: redact the full span of overlapping secret matches in tool results
 - `credential-leak`: deny tool calls when argument scanning is incomplete
 - `injection-guard`: bound markup stripping work during outbound result inspection
 - `credential-leak`: bound built-in JWT matching work on tool arguments and results

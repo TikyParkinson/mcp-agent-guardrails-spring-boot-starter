@@ -19,17 +19,17 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Sanitized text and its findings. If a credential could not be bounded, the input text is
- * discarded and {@code complete} is false: the tool result must be blocked.
+ * Sanitized text and its findings. If inspection could not finish or a credential could not be
+ * bounded, the input text is discarded and {@code complete} is false: the result must be blocked.
  */
 public record RedactedText(String sanitizedText, List<SecretFinding> findings, boolean complete) {
-
-  public RedactedText(String sanitizedText, List<SecretFinding> findings) {
-    this(sanitizedText, findings, true);
-  }
 
   public RedactedText {
     Objects.requireNonNull(sanitizedText, "sanitizedText");
     findings = List.copyOf(Objects.requireNonNull(findings, "findings"));
+  }
+
+  public RedactedText(String sanitizedText, List<SecretFinding> findings) {
+    this(sanitizedText, findings, true);
   }
 }

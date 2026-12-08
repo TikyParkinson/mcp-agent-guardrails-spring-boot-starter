@@ -26,11 +26,18 @@ import java.util.Optional;
  * @param complete false when the walk ran out of budget, so part of the arguments was never seen.
  *     Nothing matching is not the same as nothing being there, and the guardrail treats the two
  *     differently
+ * @param embeddedBudgetExceeded whether a string exceeded the embedded Base64 candidate limit
  */
-public record SecretScanResult(List<SecretFinding> findings, boolean complete) {
+public record SecretScanResult(
+    List<SecretFinding> findings, boolean complete, boolean embeddedBudgetExceeded) {
 
   public SecretScanResult {
     findings = List.copyOf(Objects.requireNonNull(findings, "findings"));
+    complete &= !embeddedBudgetExceeded;
+  }
+
+  public SecretScanResult(List<SecretFinding> findings, boolean complete) {
+    this(findings, complete, false);
   }
 
   /** A result from a walk that finished. */

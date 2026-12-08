@@ -30,14 +30,15 @@ import java.util.Objects;
  * @param structuredFindings credentials found in structured content
  * @param structuredScanComplete false when the structured scan ran out of budget, so part of the
  *     structured content was never seen and the guardrail must fail closed
- * @param textRedactionComplete false when a text credential could not be safely bounded
+ * @param textScanComplete false when text inspection was incomplete or a credential could not be
+ *     safely bounded
  */
 public record ResultRedaction(
     List<String> sanitizedContents,
     List<SecretFinding> textFindings,
     List<SecretFinding> structuredFindings,
     boolean structuredScanComplete,
-    boolean textRedactionComplete) {
+    boolean textScanComplete) {
 
   public ResultRedaction {
     sanitizedContents = List.copyOf(Objects.requireNonNull(sanitizedContents, "sanitizedContents"));
@@ -46,7 +47,12 @@ public record ResultRedaction(
         List.copyOf(Objects.requireNonNull(structuredFindings, "structuredFindings"));
   }
 
-  /** A redaction that safely bounded every credential found in text. */
+  /** Whether text inspection and redaction completed safely. */
+  public boolean textRedactionComplete() {
+    return textScanComplete;
+  }
+
+  /** A redaction whose text inspection and redaction completed safely. */
   public ResultRedaction(
       List<String> sanitizedContents,
       List<SecretFinding> textFindings,
@@ -55,7 +61,7 @@ public record ResultRedaction(
     this(sanitizedContents, textFindings, structuredFindings, structuredScanComplete, true);
   }
 
-  /** A redaction whose structured scan finished within budget. */
+  /** A redaction whose text and structured scans completed safely. */
   public ResultRedaction(
       List<String> sanitizedContents,
       List<SecretFinding> textFindings,

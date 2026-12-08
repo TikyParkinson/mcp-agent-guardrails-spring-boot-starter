@@ -230,6 +230,49 @@ class CredentialLeakResultGuardrailTest {
   }
 
   @Test
+  void shouldBlockWhenTextExceedsTheEmbeddedCandidateLimitDespiteARedactableFinding() {
+    var context =
+        new ToolResultContext(
+            CONTEXT.agentId(),
+            CONTEXT.toolName(),
+            CONTEXT.occurredAt(),
+            List.of("synthetic sentinel", overBudgetText()),
+            Map.of(),
+            false);
+
+    assertEquals(
+        new Block("tool result text could not be fully scanned or safely redacted"),
+        inspectingGuardrail().inspect(context));
+  }
+
+  @Test
+  void shouldBlockWhenStructuredContentExceedsTheEmbeddedCandidateLimit() {
+    var context =
+        new ToolResultContext(
+            CONTEXT.agentId(),
+            CONTEXT.toolName(),
+            CONTEXT.occurredAt(),
+            List.of(),
+            Map.of("payload", overBudgetText()),
+            false);
+
+    assertEquals(
+        new Block("tool structured result could not be fully scanned for credentials"),
+        inspectingGuardrail().inspect(context));
+  }
+
+  private static CredentialLeakResultGuardrail inspectingGuardrail() {
+    var pattern =
+        SecretPattern.ofLiteral("test-pattern", "synthetic sentinel", SecretSeverity.CONFIRMED);
+    return new CredentialLeakResultGuardrail(
+        new RedactToolResultService(() -> List.of(pattern)), OutputAction.REDACT);
+  }
+
+  private static String overBudgetText() {
+    return ("A".repeat(17) + " ").repeat(257);
+  }
+
+  @Test
   void shouldNeverPutTheValueInTheReasonWhenBlocking() {
     // given
     redactionReturns(

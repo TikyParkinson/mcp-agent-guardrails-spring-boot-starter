@@ -69,7 +69,11 @@ public final class SecretRedactor {
       }
       order++;
     }
-    collectEncodedMatches(text, patterns, location + "(base64)", spans, findings);
+    Base64Decoder.EmbeddedScan scan = Base64Decoder.scanEmbedded(text);
+    if (!scan.complete()) {
+      return new RedactedText("", findings, false);
+    }
+    collectEncodedMatches(scan.spans(), patterns, location + "(base64)", spans, findings);
     return new RedactedText(replaceSpans(text, spans), findings);
   }
 
@@ -115,12 +119,12 @@ public final class SecretRedactor {
   }
 
   private static void collectEncodedMatches(
-      String text,
+      List<Base64Decoder.DecodedSpan> decodedSpans,
       List<SecretPattern> patterns,
       String location,
       List<SensitiveSpan> spans,
       List<SecretFinding> findings) {
-    for (Base64Decoder.DecodedSpan span : Base64Decoder.findEmbedded(text)) {
+    for (Base64Decoder.DecodedSpan span : decodedSpans) {
       List<SecretFinding> spanFindings = scanDecoded(span.decodedText(), patterns, location);
       if (!spanFindings.isEmpty()) {
         spans.add(

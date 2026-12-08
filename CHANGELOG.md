@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- coderabbit-ai-generated-section:v1:d54d940a80d9a46e5e73ef3a3ed77564263a4767987b027f93221f4571f9edd2 -->
 
 ### Fixed
+- `credential-leak`: deny calls and block results when embedded Base64 inspection cannot finish
 - `credential-leak`: redact complete PEM private keys with indented or blank lines and block results when the key boundary is uncertain
 - `trifecta-correlator`: preserve the latest session activity when invocations are processed out of order
 - `anomaly-detector`: escalate when history compaction makes tool novelty unverifiable

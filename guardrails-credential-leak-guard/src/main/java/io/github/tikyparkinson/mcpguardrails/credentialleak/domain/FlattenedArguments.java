@@ -27,11 +27,18 @@ import java.util.Objects;
  * stopped.
  *
  * @param values what was reached, whether or not the walk finished
- * @param complete false when the walk ran out of nodes or depth
+ * @param complete false when any part of the scan was incomplete
+ * @param embeddedBudgetExceeded whether a string exceeded the embedded Base64 candidate limit
  */
-public record FlattenedArguments(List<FlattenedValue> values, boolean complete) {
+public record FlattenedArguments(
+    List<FlattenedValue> values, boolean complete, boolean embeddedBudgetExceeded) {
 
   public FlattenedArguments {
     values = List.copyOf(Objects.requireNonNull(values, "values"));
+    complete &= !embeddedBudgetExceeded;
+  }
+
+  public FlattenedArguments(List<FlattenedValue> values, boolean complete) {
+    this(values, complete, false);
   }
 }

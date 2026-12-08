@@ -16,6 +16,7 @@
 package io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.in;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretFinding;
@@ -28,6 +29,14 @@ class ResultRedactionTest {
 
   private static final SecretFinding FINDING =
       new SecretFinding("openai-api-key", SecretSeverity.CONFIRMED, "result.text[0]");
+
+  @Test
+  void shouldExposeTextCompletionThroughBothAccessors() {
+    ResultRedaction redaction = new ResultRedaction(List.of(), List.of(), List.of(), true, false);
+
+    assertFalse(redaction.textScanComplete());
+    assertFalse(redaction.textRedactionComplete());
+  }
 
   @Test
   void shouldCopySanitizedContentsDefensivelyWhenConstructed() {

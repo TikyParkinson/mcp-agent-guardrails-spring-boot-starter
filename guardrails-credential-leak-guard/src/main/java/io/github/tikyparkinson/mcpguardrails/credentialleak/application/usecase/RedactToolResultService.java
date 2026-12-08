@@ -58,11 +58,11 @@ public final class RedactToolResultService implements RedactToolResultUseCase {
     List<SecretPattern> patterns = patternSetPort.activePatterns();
     List<String> sanitized = new ArrayList<>(textContents.size());
     List<SecretFinding> textFindings = new ArrayList<>();
-    boolean textComplete = true;
+    boolean textScanComplete = true;
     for (int index = 0; index < textContents.size(); index++) {
       RedactedText redacted =
           SecretRedactor.redact(textContents.get(index), patterns, "result.text[" + index + "]");
-      textComplete &= redacted.complete();
+      textScanComplete &= redacted.complete();
       sanitized.add(redacted.sanitizedText());
       textFindings.addAll(redacted.findings());
     }
@@ -73,6 +73,6 @@ public final class RedactToolResultService implements RedactToolResultUseCase {
         textFindings,
         structuredScan.findings(),
         structuredScan.complete(),
-        textComplete);
+        textScanComplete);
   }
 }

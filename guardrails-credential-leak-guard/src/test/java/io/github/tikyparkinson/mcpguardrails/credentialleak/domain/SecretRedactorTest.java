@@ -197,6 +197,18 @@ class SecretRedactorTest {
   }
 
   @Test
+  void shouldFailClosedWhenDirectMatchesOverlapTooManyEncodedCandidates() {
+    String candidate = "A".repeat(17);
+    SecretPattern direct = SecretPattern.ofLiteral("direct", candidate, SecretSeverity.CONFIRMED);
+    String text = (candidate + " ").repeat(257);
+
+    RedactedText redacted = SecretRedactor.redact(text, List.of(direct), "result.text[0]");
+
+    assertFalse(redacted.complete());
+    assertEquals("", redacted.sanitizedText());
+  }
+
+  @Test
   void shouldRedactEmbeddedBase64AndBase64UrlSecretsWhileKeepingBenignBase64Intact() {
     // given: text containing harmless Base64 and a Base64-encoded secret (M-05)
     String harmless =

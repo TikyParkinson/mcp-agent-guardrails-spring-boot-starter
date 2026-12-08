@@ -243,7 +243,25 @@ Constructor: `(SecretPatternSetPort patternSetPort)`.
 
 La traducción a `GuardrailDecision` / `ResultDecision` es de los adaptadores.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e77615ba03d342724da143579554645bba3faa097495d210623a2b812d406953 -->
+
+### Límite de candidatos Base64 incrustados
+
+Se decodifican como máximo 256 candidatos incrustados por cadena. Si queda otro candidato,
+el escaneo está incompleto, aunque los primeros candidatos no se hayan podido decodificar.
+Llegar al límite sin otro candidato no hace que el escaneo quede incompleto.
+
+- En argumentos, agotar este límite produce `Deny`, aun si un hallazgo anterior habría
+  producido `Escalate`. Los límites de nodos y profundidad también producen `Deny`; cuando
+  hay hallazgos, se conserva su motivo según la especificación de presupuestos de escaneo.
+- En resultados, una inspección incompleta de texto o contenido estructurado produce `Block`,
+  incluso si la política permite redactar el texto.
+
 ## 5. Adaptadores esperados
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### 5.1 Adapter-in de entrada: `CredentialLeakGuardrail implements Guardrail`
 

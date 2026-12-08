@@ -30,7 +30,9 @@ import io.github.tikyparkinson.mcpguardrails.core.domain.GuardrailDecision;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolInvocationContext;
 import io.github.tikyparkinson.mcpguardrails.core.domain.ToolName;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.application.port.in.ScanToolArgumentsForSecretsUseCase;
+import io.github.tikyparkinson.mcpguardrails.credentialleak.application.usecase.ScanToolArgumentsForSecretsService;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretFinding;
+import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretPattern;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretScanResult;
 import io.github.tikyparkinson.mcpguardrails.credentialleak.domain.SecretSeverity;
 import java.time.Instant;
@@ -229,6 +231,31 @@ class CredentialLeakGuardrailTest {
     assertEquals(
         new Deny("tool arguments too large to scan for credentials"),
         guardrail(InputAction.DENY, InputAction.ESCALATE).evaluate(CONTEXT));
+  }
+
+  @Test
+  void shouldDenyWhenEmbeddedScanIsIncompleteEvenUnderEscalationPolicy() {
+    var pattern =
+        SecretPattern.ofLiteral("test-pattern", "synthetic sentinel", SecretSeverity.CONFIRMED);
+    var guardrail =
+        new CredentialLeakGuardrail(
+            new ScanToolArgumentsForSecretsService(() -> List.of(pattern)),
+            InputAction.ESCALATE,
+            InputAction.ESCALATE);
+    String candidates = ("A".repeat(17) + " ").repeat(257);
+
+    for (String prefix : List.of("", "synthetic sentinel ")) {
+      var context =
+          new ToolInvocationContext(
+              CONTEXT.agentId(),
+              CONTEXT.toolName(),
+              CONTEXT.occurredAt(),
+              Map.of("payload", prefix + candidates),
+              Map.of());
+      assertEquals(
+          new Deny("tool arguments exceeded the embedded Base64 credential scan limit"),
+          guardrail.evaluate(context));
+    }
   }
 
   @Test

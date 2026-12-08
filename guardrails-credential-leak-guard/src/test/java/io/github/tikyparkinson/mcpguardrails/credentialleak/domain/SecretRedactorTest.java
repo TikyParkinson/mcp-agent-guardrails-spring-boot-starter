@@ -165,6 +165,22 @@ class SecretRedactorTest {
   }
 
   @Test
+  void shouldMergePrivateKeyAndOverlappingSecretSpans() {
+    SecretPattern suffix =
+        SecretPattern.ofLiteral("suffix", "KEY-----\nafter-secret", SecretSeverity.CONFIRMED);
+    String text =
+        "before -----BEGIN RSA PRIVATE KEY-----\nbody\n"
+            + "-----END RSA PRIVATE KEY-----\nafter-secret end";
+
+    RedactedText redacted =
+        SecretRedactor.redact(
+            text, List.of(BuiltInSecretPatterns.PRIVATE_KEY, suffix), "result.text[0]");
+
+    assertTrue(redacted.complete());
+    assertEquals("before [REDACTED:private-key-block] end", redacted.sanitizedText());
+  }
+
+  @Test
   void shouldRedactWholeEncodedPayloadWhenPlainTextMatchOverlapsIt() {
     String encoded =
         Base64.getEncoder().encodeToString("key=sk-abcdefghij123".getBytes(StandardCharsets.UTF_8));

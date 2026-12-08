@@ -20,6 +20,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Replaces every detected secret with {@code [REDACTED:<patternId>]}, keeping no character of the
@@ -32,6 +34,17 @@ import java.util.Optional;
  * detector's marker.
  */
 public final class SecretRedactor {
+
+  private static final Pattern PRIVATE_KEY_BOUNDARY =
+      Pattern.compile(
+          "-----BEGIN ("
+              + BuiltInSecretPatterns.PRIVATE_KEY_LABEL
+              + ")-----"
+              + "|(?m:^[ \\t]*+-----END ("
+              + BuiltInSecretPatterns.PRIVATE_KEY_LABEL
+              + ")-----)"
+              + "(?=[ \\t]*+(?:[\\r\\n]|\\z))",
+          Pattern.CASE_INSENSITIVE);
 
   private SecretRedactor() {}
 
@@ -47,10 +60,41 @@ public final class SecretRedactor {
     List<SecretFinding> findings = new ArrayList<>();
     int order = 0;
     for (SecretPattern pattern : patterns) {
-      collectMatches(text, pattern, order++, location, spans, findings);
+      if (pattern.equals(BuiltInSecretPatterns.PRIVATE_KEY)) {
+        if (!collectPrivateKeys(text, order, location, spans, findings)) {
+          return new RedactedText(marker(pattern.id()), findings, false);
+        }
+      } else {
+        collectMatches(text, pattern, order, location, spans, findings);
+      }
+      order++;
     }
     collectEncodedMatches(text, patterns, location + "(base64)", spans, findings);
     return new RedactedText(replaceSpans(text, spans), findings);
+  }
+
+  private static boolean collectPrivateKeys(
+      String text,
+      int order,
+      String location,
+      List<SensitiveSpan> spans,
+      List<SecretFinding> findings) {
+    Matcher boundary = PRIVATE_KEY_BOUNDARY.matcher(text);
+    SecretPattern pem = BuiltInSecretPatterns.PRIVATE_KEY;
+    while (boundary.find()) {
+      String label = boundary.group(1);
+      if (label == null) {
+        continue;
+      }
+      int start = boundary.start();
+      findings.add(new SecretFinding(pem.id(), pem.severity(), location));
+      // Never cross a second opening delimiter or accept a footer for a different key type.
+      if (!boundary.find() || !label.equalsIgnoreCase(boundary.group(2))) {
+        return false;
+      }
+      spans.add(new SensitiveSpan(start, boundary.end(), order, pem.id()));
+    }
+    return true;
   }
 
   private static void collectMatches(

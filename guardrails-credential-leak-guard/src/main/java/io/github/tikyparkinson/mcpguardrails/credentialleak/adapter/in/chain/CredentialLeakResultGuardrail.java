@@ -60,6 +60,9 @@ public final class CredentialLeakResultGuardrail implements ResultGuardrail {
     if (!redaction.structuredScanComplete()) {
       return new Block("tool structured result could not be fully scanned for credentials");
     }
+    if (!redaction.textRedactionComplete()) {
+      return new Block("credential in tool result could not be safely bounded for redaction");
+    }
     if (redaction.textFindings().isEmpty()) {
       return new PassThrough();
     }

@@ -32,6 +32,10 @@ import java.util.regex.Pattern;
  */
 public final class BuiltInSecretPatterns {
 
+  static final String PRIVATE_KEY_LABEL = "(?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY";
+  static final SecretPattern PRIVATE_KEY =
+      SecretPattern.of("private-key-block", "-----BEGIN " + PRIVATE_KEY_LABEL + "-----", CONFIRMED);
+
   private static final String JWT_PREFIX = "eyJ";
   private static final String BASE64URL = "[A-Za-z0-9_-]";
   private static final String JWT_SEGMENT = JWT_PREFIX + BASE64URL + "{8,}";
@@ -70,13 +74,7 @@ public final class BuiltInSecretPatterns {
           SecretPattern.of("slack-token", "xox[baprs]-[A-Za-z0-9-]{10,}", CONFIRMED),
           SecretPattern.of("google-api-key", "AIza[0-9A-Za-z_-]{35}", CONFIRMED),
           JWT,
-          SecretPattern.of(
-              "private-key-block",
-              "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"
-                  + "(?:[\\r\\n]++(?:(?:Proc-Type|DEK-Info):[^\\r\\n]++[\\r\\n]++)*+"
-                  + "(?:[A-Za-z0-9+/=]++(?=[ \\t]*(?:[\\r\\n]|$))[\\r\\n]*+)++"
-                  + "(?:-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----)?)?",
-              CONFIRMED),
+          PRIVATE_KEY,
           CONNECTION_PASSWORD,
           SecretPattern.of("bearer-token", "(bearer\\s+)([A-Za-z0-9._~+/-]{16,})", CONFIRMED, 2),
           SecretPattern.of(

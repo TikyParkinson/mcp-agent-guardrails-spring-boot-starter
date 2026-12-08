@@ -18,6 +18,7 @@ package io.github.tikyparkinson.mcpguardrails.credentialleak.domain;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Replaces every detected secret with {@code [REDACTED:<patternId>]}, keeping no character of the
@@ -84,8 +85,8 @@ public final class SecretRedactor {
       String decoded, List<SecretPattern> patterns, String location) {
     List<SecretFinding> findings = new ArrayList<>();
     for (SecretPattern pattern : patterns) {
-      SecretMatcher matcher = new SecretMatcher(pattern, decoded);
-      while (matcher.find()) {
+      SecretMatches matches = SecretMatches.forPattern(pattern, decoded);
+      while (matches.next().isPresent()) {
         findings.add(new SecretFinding(pattern.id(), pattern.severity(), location));
       }
     }
@@ -93,26 +94,20 @@ public final class SecretRedactor {
   }
 
   private static RedactedText apply(SecretPattern pattern, String text, String location) {
-    SecretMatcher matcher = new SecretMatcher(pattern, text);
+    SecretMatches matches = SecretMatches.forPattern(pattern, text);
     StringBuilder sanitized = new StringBuilder();
     List<SecretFinding> findings = new ArrayList<>();
     int copiedUpTo = 0;
-    while (matcher.find()) {
-      int group = redactableGroup(matcher, pattern.secretGroup());
-      sanitized.append(text, copiedUpTo, matcher.start(group)).append(marker(pattern.id()));
-      copiedUpTo = matcher.end(group);
+    for (Optional<SecretMatches.Span> match = matches.next();
+        match.isPresent();
+        match = matches.next()) {
+      SecretMatches.Span span = match.orElseThrow();
+      sanitized.append(text, copiedUpTo, span.start()).append(marker(pattern.id()));
+      copiedUpTo = span.end();
       findings.add(new SecretFinding(pattern.id(), pattern.severity(), location));
     }
     sanitized.append(text, copiedUpTo, text.length());
     return new RedactedText(sanitized.toString(), findings);
-  }
-
-  /**
-   * Falls back to the whole match when the configured group did not take part in it: a custom
-   * pattern with an optional group must never leave the value in place.
-   */
-  private static int redactableGroup(SecretMatcher matcher, int secretGroup) {
-    return matcher.start(secretGroup) < 0 ? 0 : secretGroup;
   }
 
   private static String marker(String patternId) {

@@ -18,6 +18,7 @@ package io.github.tikyparkinson.mcpguardrails.injectionguard.domain;
 import java.text.Normalizer;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Folds text down to a form where characters that look alike compare alike, so a rule written in
@@ -109,6 +110,7 @@ public final class TextNormalizer {
           Map.entry('\u03A5', 'Y'),
           Map.entry('\u03A7', 'X'));
 
+  private static final int MAX_COMBINING_MARKS = 64;
   private static final int COMBINING_GRAPHEME_JOINER = 0x034F;
   private static final int VARIATION_SELECTOR_START = 0xFE00;
   private static final int VARIATION_SELECTOR_END = 0xFE0F;
@@ -124,12 +126,58 @@ public final class TextNormalizer {
    * Unicode tag characters and variation selectors) are stripped before NFKC normalization so they
    * cannot split keywords or smuggle hidden instructions, and NFKC is never reverted when ligatures
    * expand — reverting on length change let a single ligature disable NFKC across the whole input.
+   *
+   * @throws IllegalArgumentException if a combining sequence exceeds the normalization limit
    */
   public static String normalize(String text) {
+    return tryNormalize(text)
+        .orElseThrow(
+            () -> new IllegalArgumentException("combining sequence exceeds normalization limit"));
+  }
+
+  /** Empty if the text cannot be normalized within the combining sequence limit. */
+  static Optional<String> tryNormalize(String text) {
     Objects.requireNonNull(text, "text");
     String stripped = stripInvisibles(text);
+    if (!withinCombiningLimit(stripped)) {
+      return Optional.empty();
+    }
     String folded = Normalizer.normalize(stripped, Normalizer.Form.NFKC);
-    return foldConfusables(folded);
+    return Optional.of(foldConfusables(folded));
+  }
+
+  private static boolean withinCombiningLimit(String text) {
+    int marks = 0;
+    for (int i = 0; i < text.length(); ) {
+      int cp = text.codePointAt(i);
+      int next = i + Character.charCount(cp);
+      if (cp < 128) {
+        marks = 0;
+      } else {
+        // Decompose one code point at a time: a compatibility mapping can introduce marks,
+        // and this call cannot reorder a run from the input.
+        String decomposed = Normalizer.normalize(text.substring(i, next), Normalizer.Form.NFKD);
+        for (int j = 0; j < decomposed.length(); ) {
+          int part = decomposed.codePointAt(j);
+          marks = isMark(part) ? marks + 1 : 0;
+          if (marks > MAX_COMBINING_MARKS) {
+            return false;
+          }
+          j += Character.charCount(part);
+        }
+      }
+      i = next;
+    }
+    return true;
+  }
+
+  private static boolean isMark(int cp) {
+    // All nonzero canonical combining classes are marks. Counting class-zero marks too is safe.
+    return switch (Character.getType(cp)) {
+      case Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK ->
+          true;
+      default -> false;
+    };
   }
 
   private static String stripInvisibles(String text) {

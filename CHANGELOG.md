@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `credential-leak`: bound built-in JWT matching work on tool arguments and results
+- `credential-leak`: bound connection password matching to linear work per string
+- `injection-guard`: bound Unicode normalization work and block incomplete inspection
+- `anomaly-detector`: bound argument fingerprint rendering and reject cycles encountered during inspection
 - `guardrails`: isolate approved tool execution and queue approval audit events asynchronously
 - `guardrails`: isolate approval and audit work and record outbound projection blocks
 - `guardrails`: bound and freeze outbound inspection views and admit asynchronous approvals promptly

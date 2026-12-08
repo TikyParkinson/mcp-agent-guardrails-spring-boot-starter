@@ -133,6 +133,17 @@ final class AnomalyAnalyzer { ... }
 final class CanonicalArguments { ... }
 ```
 
+El renderizado también tiene un presupuesto acumulado por invocación: 10.000 visitas
+(entradas de mapa y valores, incluidas las apariciones repetidas) y 1.048.576 unidades UTF-16
+de salida canónica. Las colecciones se comparan por identidad en la ruta activa para detectar
+ciclos. Una colección compartida fuera de esa ruta se renderiza como antes y consume presupuesto
+en cada aparición. Se conserva el marcador de profundidad para los valores que quedan sin explorar.
+
+No se admiten colecciones como claves de mapa: convertirlas a texto recorrería el grafo fuera del
+presupuesto. Si se agota un presupuesto, se detecta un ciclo o se encuentra una de esas claves,
+se lanza `CanonicalArguments.InspectionException` antes de generar la huella o escribir el historial. La cadena aplica su política de fallo
+cerrado (`Deny`); los resultados de las heurísticas siguen siendo `Allow` o `Escalate`.
+
 ## 3. Puertos (contratos de application)
 
 ### 3.1 `DetectAnomalyUseCase` — puerto de entrada

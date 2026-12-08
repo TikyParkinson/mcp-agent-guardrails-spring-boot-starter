@@ -49,7 +49,7 @@ public final class SecretScanner {
     for (FlattenedValue value : flattened.values()) {
       String location = locationPrefix + "." + value.path();
       for (SecretPattern pattern : patterns) {
-        if (new SecretMatcher(pattern, value.text()).find()) {
+        if (SecretMatches.forPattern(pattern, value.text()).next().isPresent()) {
           findings.add(new SecretFinding(pattern.id(), pattern.severity(), location));
         }
       }

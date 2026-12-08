@@ -69,7 +69,26 @@ cirílico  а в е к м н о р с т у х і ј ѕ ԁ ԛ ԝ  (y sus mayúsc
 griego    α β ε ι κ ν ο ρ τ υ χ                (y sus mayúsculas Α Β Ε Ζ Η Ι Κ Μ Ν Ο Ρ Τ Υ Χ)
 ```
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f5e39b07cba1ab18ebb72b74fd6c9ef8d2b4753e9de2c587af588f324d191eef -->
+
+### Límite de trabajo de normalización
+
+Después de quitar caracteres invisibles, el normalizador admite hasta 64 marcas Unicode
+consecutivas en la descomposición de compatibilidad. El límite se comprueba antes de NFKC,
+incluidas las marcas introducidas por la descomposición. Los textos aceptados mantienen el
+plegado habitual; la longitud total del texto no determina este límite.
+
+Si se supera el límite, `TextNormalizer.normalize` lanza `IllegalArgumentException`. Los
+escáneres lo registran como inspección incompleta: se deniegan los argumentos, incluso si
+otra parte solo produjo un hallazgo sospechoso, y se bloquea el resultado de la herramienta.
+Se aplica a claves y valores de texto, resultados estructurados, texto directo y texto
+decodificado de Base64. Los hallazgos maliciosos ya recogidos conservan su motivo específico.
+
 ## 3. Puertos
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 **Ninguno nuevo.** `InjectionRuleSetPort` no cambia: sigue entregando el conjunto de reglas
 activas, y el operador sigue pudiendo sustituirlo.

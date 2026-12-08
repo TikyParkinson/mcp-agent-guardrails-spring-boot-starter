@@ -208,33 +208,40 @@ public final class ResultScanner {
   static String stripHtmlMarkup(String text) {
     StringBuilder out = new StringBuilder(text.length());
     int index = 0;
+    boolean commentEndAbsent = false;
     while (index < text.length()) {
-      int next = skipMarkupAt(text, index);
-      if (next > index) {
-        index = next;
-      } else {
-        out.append(text.charAt(index));
-        index++;
+      char ch = text.charAt(index);
+      if (ch == '<') {
+        if (text.startsWith("<!--", index)) {
+          if (!commentEndAbsent) {
+            int end = text.indexOf("-->", index + 4);
+            if (end >= 0) {
+              index = end + 3;
+              continue;
+            }
+            // No later opener can have a terminator in this suffix.
+            commentEndAbsent = true;
+          }
+        } else {
+          int end = boundedTagEnd(text, index);
+          if (end >= 0) {
+            index = end + 1;
+            continue;
+          }
+        }
       }
+      out.append(ch);
+      index++;
     }
     return out.toString();
   }
 
-  private static int skipMarkupAt(String text, int index) {
-    if (text.charAt(index) != '<') {
-      return index;
+  private static int boundedTagEnd(String text, int index) {
+    if (index + 1 >= text.length() || !isTagStart(text.charAt(index + 1))) {
+      return -1;
     }
-    if (text.startsWith("<!--", index)) {
-      int end = text.indexOf("-->", index + 4);
-      return end >= 0 ? end + 3 : index;
-    }
-    if (index + 1 < text.length() && isTagStart(text.charAt(index + 1))) {
-      int end = text.indexOf('>', index + 2);
-      if (end >= 0 && end - index <= MAX_TAG_LENGTH) {
-        return end + 1;
-      }
-    }
-    return index;
+    int limit = index + Math.min(text.length() - index, MAX_TAG_LENGTH + 1);
+    return text.indexOf('>', index + 2, limit);
   }
 
   private static boolean isTagStart(char ch) {

@@ -15,9 +15,9 @@ the `spring-boot-starter` integration ships separately.
   including nested maps and lists — and matched against the active patterns. A `CONFIRMED`
   match denies the call, a `SUSPECTED` one escalates it; both actions are configurable. Clean
   arguments are allowed.
-- **Arguments nobody finished scanning are denied, not allowed.** The walk is bounded — ten
-  thousand values and sixty-four levels by default — and running out of budget produces a `Deny`
-  rather than an `Allow`. Nothing matching is not the same as nothing being there. The bound is on
+- **Incomplete argument scans always deny.** The walk is bounded to ten thousand values and
+  sixty-four levels by default. When inspection stops early, the call is denied even if a
+  finding would normally require approval. The denial still reports any findings. The bound is on
   the number of values because that is what costs: a structure nested a thousand levels deep holds
   nine values and scans as fast as one nested eight, while five thousand flat fields is the worst
   case the default admits, at about 3 ms. The limits are a `ScanBudget` from

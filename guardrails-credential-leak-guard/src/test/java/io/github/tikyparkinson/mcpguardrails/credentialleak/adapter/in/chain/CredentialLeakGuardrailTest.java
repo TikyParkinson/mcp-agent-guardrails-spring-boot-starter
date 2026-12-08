@@ -232,6 +232,22 @@ class CredentialLeakGuardrailTest {
   }
 
   @Test
+  void shouldDenyWhenAnIncompleteScanFindsOnlyASuspectedCredential() {
+    when(useCase.scan(CONTEXT.arguments()))
+        .thenReturn(
+            new SecretScanResult(
+                List.of(
+                    new SecretFinding(
+                        "credential-assignment", SecretSeverity.SUSPECTED, "arguments.{value#0}")),
+                false));
+
+    assertEquals(
+        new Deny(
+            "credential detected in tool arguments (credential-assignment@arguments.{value#0})"),
+        guardrail(InputAction.DENY, InputAction.ESCALATE).evaluate(CONTEXT));
+  }
+
+  @Test
   void shouldPreferTheSpecificReasonWhenTheScanBothFoundSomethingAndRanOut() {
     // given a scan that found a credential before running out of budget
     when(useCase.scan(CONTEXT.arguments()))

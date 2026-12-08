@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `credential-leak`: bound connection password matching to linear work per string
 - `injection-guard`: bound Unicode normalization work and block incomplete inspection
 - `anomaly-detector`: bound argument fingerprint rendering and reject cycles encountered during inspection
 - `guardrails`: isolate approved tool execution and queue approval audit events asynchronously

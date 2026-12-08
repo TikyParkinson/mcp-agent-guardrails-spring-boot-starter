@@ -15,6 +15,7 @@
  */
 package io.github.tikyparkinson.mcpguardrails.toolintegrity.domain;
 
+import io.github.tikyparkinson.mcpguardrails.core.domain.ScanBudget;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -30,10 +31,21 @@ import java.util.TreeMap;
  */
 public final class CanonicalForm {
 
+  private final ScanBudget budget = ScanBudget.defaults();
+  private int remaining = budget.maxNodes();
+
   private CanonicalForm() {}
 
-  /** Renders the definition into a canonical, unambiguous string. */
+  /**
+   * Renders the definition into a canonical, unambiguous string.
+   *
+   * @throws IllegalArgumentException if the schema or annotation walk exceeds the default budget
+   */
   public static String render(ToolDefinition definition) {
+    return new CanonicalForm().renderDefinition(definition);
+  }
+
+  private String renderDefinition(ToolDefinition definition) {
     StringBuilder out = new StringBuilder();
     out.append("toolName=");
     renderString(out, definition.toolName());
@@ -42,18 +54,23 @@ public final class CanonicalForm {
     out.append("description=");
     renderString(out, definition.description());
     out.append("inputSchema=");
-    renderValue(out, definition.inputSchema());
+    renderValue(out, definition.inputSchema(), 0);
     out.append("outputSchema=");
-    renderValue(out, definition.outputSchema());
+    renderValue(out, definition.outputSchema(), 0);
     out.append("annotations=");
-    renderValue(out, definition.annotations());
+    renderValue(out, definition.annotations(), 0);
     return out.toString();
   }
 
-  private static void renderValue(StringBuilder out, Object value) {
+  private void renderValue(StringBuilder out, Object value, int depth) {
+    if (depth > budget.maxDepth()) {
+      throw new IllegalArgumentException("tool definition exceeds fingerprint nesting limit");
+    }
+    requireCapacity(1);
+    remaining--;
     switch (value) {
-      case Map<?, ?> map -> renderMap(out, map);
-      case List<?> list -> renderList(out, list);
+      case Map<?, ?> map -> renderMap(out, map, depth);
+      case List<?> list -> renderList(out, list, depth);
       case String text -> renderString(out, text);
       case null -> out.append("N:null;");
       default -> renderScalar(out, value);
@@ -69,22 +86,30 @@ public final class CanonicalForm {
     out.append('V').append(rendered.length()).append(':').append(rendered).append(';');
   }
 
-  private static void renderMap(StringBuilder out, Map<?, ?> map) {
+  private void requireCapacity(int nodes) {
+    if (nodes > remaining) {
+      throw new IllegalArgumentException("tool definition exceeds fingerprint node limit");
+    }
+  }
+
+  private void renderMap(StringBuilder out, Map<?, ?> map, int depth) {
+    // Every entry has a value to visit. Bound the work of sorting before starting it.
+    requireCapacity(map.size());
     TreeMap<String, Object> sorted = new TreeMap<>();
     map.forEach((key, mapValue) -> sorted.put(String.valueOf(key), mapValue));
     out.append('M').append(sorted.size()).append(":{");
     sorted.forEach(
         (key, mapValue) -> {
           renderString(out, key);
-          renderValue(out, mapValue);
+          renderValue(out, mapValue, depth + 1);
         });
     out.append("};");
   }
 
-  private static void renderList(StringBuilder out, List<?> list) {
+  private void renderList(StringBuilder out, List<?> list, int depth) {
     out.append('L').append(list.size()).append(":[");
     for (Object element : list) {
-      renderValue(out, element);
+      renderValue(out, element, depth + 1);
     }
     out.append("];");
   }

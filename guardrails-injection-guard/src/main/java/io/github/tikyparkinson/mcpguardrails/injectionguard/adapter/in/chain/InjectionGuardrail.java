@@ -59,6 +59,10 @@ public final class InjectionGuardrail implements Guardrail {
   @Override
   public GuardrailDecision evaluate(ToolInvocationContext context) {
     ScanResult result = scanArguments.scan(context.arguments());
+    if (result.normalizationLimitExceeded()
+        && result.highestSeverity().orElse(null) != InjectionSeverity.MALICIOUS) {
+      return new Deny("tool arguments exceed the injection normalization limit");
+    }
     if (result.clean()) {
       // A walk that ran out of budget did not clear the arguments, it stopped looking at them.
       return result.complete()

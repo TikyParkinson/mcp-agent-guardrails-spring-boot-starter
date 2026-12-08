@@ -53,12 +53,34 @@ docs(ratelimit): document window-boundary burst trade-off
 4. **`deps` commits** must state in the body that the version was verified as latest GA on
    Maven Central (project rule, ARCHITECTURE.md §2).
 5. Reference issues in the footer (`Fixes #123`), not in the summary.
-6. [CHANGELOG.md](../CHANGELOG.md) is consolidated **at release time**: when the release PR
-   (`develop` → `main`) is opened, the `Changelog` workflow collects every `feat`/`fix`/
-   `deps`/`refactor`/`perf` commit the release brings, and adds the missing entries under
-   `[Unreleased]` (entries you already wrote by hand are detected and kept). Without a
-   `CHANGELOG_BOT_TOKEN` secret the check fails instead of auto-committing, posting the
-   ready-to-paste block as a PR comment — a release cannot merge with an incomplete changelog.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:324b2166f2a0cecc8d63aec46d908f3c9e49211573427c8c136f3f78d42f1f25 -->
+
+6. [CHANGELOG.md](../CHANGELOG.md) is consolidated at release time. After PR CI finishes,
+   the Changelog workflow uses the current open PR into `main`. For a release from this
+   repository's `develop` branch, it adds missing `feat`/`fix`/`deps`/`refactor`/`perf`
+   entries under `[Unreleased]` and keeps manual entries. Without the environment secret,
+   the job fails and posts a ready-to-paste block for the maintainer to commit.
+
+### Enable automatic changelog commits
+
+1. If the old `CHANGELOG_BOT_TOKEN` was configured, revoke it and remove it from any
+   repository or organization Actions secrets available to this repository. Review the
+   token's activity if it was used by the old workflow.
+2. Deploy the workflow to `develop` (the default branch) and `main`. Create the
+   `release-changelog` GitHub Actions environment. Under deployment branches and tags,
+   choose selected branches and tags and add only a **branch** rule for `develop`,
+   the protected branch that supplies the workflow. Do this before adding any secret.
+3. To enable automatic commits, add a fresh `RELEASE_CHANGELOG_TOKEN` **environment secret**
+   there only. Use a credential limited to this repository's contents and authorized
+   to update `develop` under its ruleset. The commit is created through GitHub's API
+   as the token owner. Keep the secret unset to use the manual fallback.
+4. On the next release PR, verify that the workflow runs after PR CI and that the
+   expected comment or commit appears. GitHub rejects an automatic update if
+   `develop` has moved past the commit inspected by the workflow.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Releases
 

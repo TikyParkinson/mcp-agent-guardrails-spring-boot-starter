@@ -69,6 +69,65 @@ class ResultScannerTest {
   }
 
   @Test
+  void shouldRetainStrongestDuplicateRuleMatchAcrossTextRepresentations() {
+    List<InjectionRule> rules =
+        List.of(
+            InjectionRule.of("shared", "sample", InjectionSeverity.SUSPICIOUS),
+            InjectionRule.of("shared", "restricted", InjectionSeverity.MALICIOUS));
+    String decoded =
+        Base64.getEncoder().encodeToString("sample restricted".getBytes(StandardCharsets.UTF_8));
+    String encodedSample =
+        Base64.getEncoder().encodeToString("sample document".getBytes(StandardCharsets.UTF_8));
+
+    ResultScanResult result =
+        ResultScanner.scan(
+            List.of(
+                "sample restricted",
+                "sample restr<b>icted</b>",
+                encodedSample + " " + decoded,
+                "sample"),
+            Map.of(),
+            rules,
+            ScanBudget.defaults());
+
+    assertEquals(
+        List.of(
+            List.of(
+                new ScanResult.Finding("shared", InjectionSeverity.MALICIOUS, "result.text[0]")),
+            List.of(
+                new ScanResult.Finding("shared", InjectionSeverity.MALICIOUS, "result.text[1]")),
+            List.of(
+                new ScanResult.Finding(
+                    "shared", InjectionSeverity.MALICIOUS, "result.text[2](base64)")),
+            List.of(
+                new ScanResult.Finding("shared", InjectionSeverity.SUSPICIOUS, "result.text[3]"))),
+        result.findingsPerText());
+  }
+
+  @Test
+  void shouldRetainStrongestDecodedMatchWhenAnotherDecodedTextExceedsNormalizationLimit() {
+    List<InjectionRule> rules =
+        List.of(
+            InjectionRule.of("shared", "sample", InjectionSeverity.SUSPICIOUS),
+            InjectionRule.of("shared", "restricted", InjectionSeverity.MALICIOUS));
+    String match =
+        Base64.getEncoder().encodeToString("sample restricted".getBytes(StandardCharsets.UTF_8));
+    String overLimit =
+        Base64.getEncoder().encodeToString("\u0301".repeat(65).getBytes(StandardCharsets.UTF_8));
+
+    ResultScanResult result =
+        ResultScanner.scan(
+            List.of(match + " " + overLimit), Map.of(), rules, ScanBudget.defaults());
+
+    assertFalse(result.complete());
+    assertEquals(
+        List.of(
+            new ScanResult.Finding(
+                "shared", InjectionSeverity.MALICIOUS, "result.text[0](base64)")),
+        result.findingsPerText().getFirst());
+  }
+
+  @Test
   void shouldKeepNonMarkupAngleBracketsAndUnclosedOrOversizedTagsSafe() {
     // given: ordinary comparisons, unclosed comment, unclosed tag, oversized tag, trailing '<'
     String text =
@@ -87,6 +146,23 @@ class ResultScannerTest {
     assertFalse(stripped.contains("<DIV>"));
     assertFalse(stripped.contains("<!DOCTYPE html>"));
     assertTrue(stripped.endsWith("<"));
+  }
+
+  @Test
+  void shouldKeepUnterminatedCommentsWhenLaterTagsCanStillBeStripped() {
+    String text = "<!-- closed -->left<!-- unfinished <b>middle</b> <!-- later <em>right</em>";
+
+    assertEquals(
+        "left<!-- unfinished middle <!-- later right", ResultScanner.stripHtmlMarkup(text));
+  }
+
+  @Test
+  void shouldStripOnlyTagsWithinLengthLimitWhenClosingBracketIsAtBoundary() {
+    String atLimit = "<" + "a".repeat(255) + ">";
+    String pastLimit = "<" + "b".repeat(256) + ">";
+
+    assertEquals(
+        pastLimit + "text", ResultScanner.stripHtmlMarkup(atLimit + pastLimit + "<i>text</i>"));
   }
 
   @Test

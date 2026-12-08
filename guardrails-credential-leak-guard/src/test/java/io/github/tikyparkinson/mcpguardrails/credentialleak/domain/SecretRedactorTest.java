@@ -143,6 +143,28 @@ class SecretRedactorTest {
   }
 
   @Test
+  void shouldMergeOverlapsWithBuiltInConnectionPasswordMatches() {
+    SecretPattern connection =
+        BuiltInSecretPatterns.defaults().stream()
+            .filter(pattern -> pattern.id().equals("connection-string-password"))
+            .findFirst()
+            .orElseThrow();
+    SecretPattern suffix = SecretPattern.ofLiteral("suffix", "word@db", SecretSeverity.CONFIRMED);
+
+    RedactedText redacted =
+        SecretRedactor.redact(
+            "postgresql://" + "user:" + "pass" + "word@db",
+            List.of(connection, suffix),
+            "result.text[0]");
+
+    assertEquals(
+        "postgresql://user:[REDACTED:connection-string-password]", redacted.sanitizedText());
+    assertEquals(
+        List.of("connection-string-password@result.text[0]", "suffix@result.text[0]"),
+        redacted.findings().stream().map(SecretFinding::describe).toList());
+  }
+
+  @Test
   void shouldRedactWholeEncodedPayloadWhenPlainTextMatchOverlapsIt() {
     String encoded =
         Base64.getEncoder().encodeToString("key=sk-abcdefghij123".getBytes(StandardCharsets.UTF_8));

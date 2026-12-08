@@ -19,7 +19,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
-import java.util.regex.Matcher;
+import java.util.Optional;
 
 /**
  * Replaces every detected secret with {@code [REDACTED:<patternId>]}, keeping no character of the
@@ -60,10 +60,12 @@ public final class SecretRedactor {
       String location,
       List<SensitiveSpan> spans,
       List<SecretFinding> findings) {
-    Matcher matcher = pattern.pattern().matcher(text);
-    while (matcher.find()) {
-      int group = redactableGroup(matcher, pattern.secretGroup());
-      spans.add(new SensitiveSpan(matcher.start(group), matcher.end(group), order, pattern.id()));
+    SecretMatches matches = SecretMatches.forPattern(pattern, text);
+    for (Optional<SecretMatches.Span> match = matches.next();
+        match.isPresent();
+        match = matches.next()) {
+      SecretMatches.Span span = match.orElseThrow();
+      spans.add(new SensitiveSpan(span.start(), span.end(), order, pattern.id()));
       findings.add(new SecretFinding(pattern.id(), pattern.severity(), location));
     }
   }
@@ -89,8 +91,8 @@ public final class SecretRedactor {
       String decoded, List<SecretPattern> patterns, String location) {
     List<SecretFinding> findings = new ArrayList<>();
     for (SecretPattern pattern : patterns) {
-      Matcher matcher = pattern.pattern().matcher(decoded);
-      while (matcher.find()) {
+      SecretMatches matches = SecretMatches.forPattern(pattern, decoded);
+      while (matches.next().isPresent()) {
         findings.add(new SecretFinding(pattern.id(), pattern.severity(), location));
       }
     }
@@ -125,14 +127,6 @@ public final class SecretRedactor {
       return new SensitiveSpan(
           start, Math.max(end, next.end), preferred.order, preferred.patternId);
     }
-  }
-
-  /**
-   * Falls back to the whole match when the configured group did not take part in it: a custom
-   * pattern with an optional group must never leave the value in place.
-   */
-  private static int redactableGroup(Matcher matcher, int secretGroup) {
-    return matcher.start(secretGroup) < 0 ? 0 : secretGroup;
   }
 
   private static String marker(String patternId) {

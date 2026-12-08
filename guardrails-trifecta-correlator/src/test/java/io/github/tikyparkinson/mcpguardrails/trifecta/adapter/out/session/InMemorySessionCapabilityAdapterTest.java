@@ -151,6 +151,21 @@ class InMemorySessionCapabilityAdapterTest {
   }
 
   @Test
+  void shouldKeepSessionHistoryWhenAnOlderInvocationIsAccumulatedLater() {
+    InMemorySessionCapabilityAdapter adapter = adapter();
+    adapter.accumulate(SESSION, PRIVATE, START);
+    Instant latest = START.plusSeconds(600);
+    adapter.accumulate(SESSION, UNTRUSTED, latest);
+    adapter.accumulate(SESSION, EXTERNAL, START.plusSeconds(300));
+
+    SessionAccumulation result =
+        adapter.accumulate(SESSION, Set.of(), latest.plus(HALF_HOUR).minusSeconds(1));
+
+    assertTrue(result.completeBefore());
+    assertEquals(ALL_THREE, result.session().capabilities());
+  }
+
+  @Test
   void shouldForgetASessionThatNeverStops() {
     // given an agent invoking every ten seconds, which refreshes the idle clock every time
     InMemorySessionCapabilityAdapter adapter = adapter();

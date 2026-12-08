@@ -118,15 +118,82 @@ class SecretRedactorTest {
   }
 
   @Test
-  void shouldNotRematchAlreadyRedactedTextWhenPatternsOverlap() {
-    // given: the second pattern sees what the first one already sanitized
+  void shouldReportEveryDetectionAndUseOneMarkerWhenPatternsMatchTheSameRange() {
     SecretPattern broad = SecretPattern.of("broad", "sk-\\S+", SecretSeverity.CONFIRMED);
 
-    // when
-    String sanitized = redactedText("sk-abcdefghij123", List.of(TOKEN, broad));
+    RedactedText redacted =
+        SecretRedactor.redact("sk-abcdefghij123", List.of(TOKEN, broad), "result.text[0]");
 
-    // then
-    assertEquals("[REDACTED:openai]", sanitized);
+    assertEquals("[REDACTED:openai]", redacted.sanitizedText());
+    assertEquals(
+        List.of("openai@result.text[0]", "broad@result.text[0]"),
+        redacted.findings().stream().map(SecretFinding::describe).toList());
+  }
+
+  @Test
+  void shouldMergeChainedOverlapsAndKeepAdjacentMatchesSeparate() {
+    SecretPattern first = SecretPattern.ofLiteral("first", "CD-EF", SecretSeverity.CONFIRMED);
+    SecretPattern left = SecretPattern.ofLiteral("left", "AB-CD", SecretSeverity.CONFIRMED);
+    SecretPattern right = SecretPattern.ofLiteral("right", "EF-GH", SecretSeverity.CONFIRMED);
+    SecretPattern adjacent = SecretPattern.ofLiteral("adjacent", "IJ", SecretSeverity.CONFIRMED);
+
+    assertEquals(
+        "before [REDACTED:first][REDACTED:adjacent] after",
+        redactedText("before AB-CD-EF-GHIJ after", List.of(first, left, right, adjacent)));
+  }
+
+  @Test
+  void shouldMergeOverlapsWithBuiltInConnectionPasswordMatches() {
+    SecretPattern connection =
+        BuiltInSecretPatterns.defaults().stream()
+            .filter(pattern -> pattern.id().equals("connection-string-password"))
+            .findFirst()
+            .orElseThrow();
+    SecretPattern suffix = SecretPattern.ofLiteral("suffix", "word@db", SecretSeverity.CONFIRMED);
+
+    RedactedText redacted =
+        SecretRedactor.redact(
+            "postgresql://" + "user:" + "pass" + "word@db",
+            List.of(connection, suffix),
+            "result.text[0]");
+
+    assertEquals(
+        "postgresql://user:[REDACTED:connection-string-password]", redacted.sanitizedText());
+    assertEquals(
+        List.of("connection-string-password@result.text[0]", "suffix@result.text[0]"),
+        redacted.findings().stream().map(SecretFinding::describe).toList());
+  }
+
+  @Test
+  void shouldMergePrivateKeyAndOverlappingSecretSpans() {
+    SecretPattern suffix =
+        SecretPattern.ofLiteral("suffix", "KEY-----\nafter-secret", SecretSeverity.CONFIRMED);
+    String text =
+        "before -----BEGIN RSA PRIVATE KEY-----\nbody\n"
+            + "-----END RSA PRIVATE KEY-----\nafter-secret end";
+
+    RedactedText redacted =
+        SecretRedactor.redact(
+            text, List.of(BuiltInSecretPatterns.PRIVATE_KEY, suffix), "result.text[0]");
+
+    assertTrue(redacted.complete());
+    assertEquals("before [REDACTED:private-key-block] end", redacted.sanitizedText());
+  }
+
+  @Test
+  void shouldRedactWholeEncodedPayloadWhenPlainTextMatchOverlapsIt() {
+    String encoded =
+        Base64.getEncoder().encodeToString("key=sk-abcdefghij123".getBytes(StandardCharsets.UTF_8));
+    SecretPattern prefix =
+        SecretPattern.ofLiteral("prefix", encoded.substring(0, 8), SecretSeverity.CONFIRMED);
+
+    RedactedText redacted =
+        SecretRedactor.redact("blob=" + encoded + " end", List.of(prefix, TOKEN), "result.text[0]");
+
+    assertEquals("blob=[REDACTED:prefix] end", redacted.sanitizedText());
+    assertEquals(
+        List.of("prefix@result.text[0]", "openai@result.text[0](base64)"),
+        redacted.findings().stream().map(SecretFinding::describe).toList());
   }
 
   @Test

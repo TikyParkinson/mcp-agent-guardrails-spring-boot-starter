@@ -38,7 +38,11 @@ public final class AnomalyAnalyzer {
     Objects.requireNonNull(policy, "policy");
     List<AnomalySignal> signals = new ArrayList<>(2);
     repetitionLoop(history, policy).ifPresent(signals::add);
-    novelToolBurst(history, policy).ifPresent(signals::add);
+    if (history.windowCompacted()) {
+      signals.add(new AnomalySignal(AnomalyKind.HISTORY_WINDOW_COMPACTED, 1, 1, "history"));
+    } else {
+      novelToolBurst(history, policy).ifPresent(signals::add);
+    }
     return signals.isEmpty() ? new NoAnomaly() : new AnomalyDetected(signals);
   }
 

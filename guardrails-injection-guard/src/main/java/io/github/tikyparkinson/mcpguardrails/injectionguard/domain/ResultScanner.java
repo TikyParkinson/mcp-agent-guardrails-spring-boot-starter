@@ -22,12 +22,11 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,7 +36,8 @@ import java.util.regex.Pattern;
  * <p>Each text item is evaluated after Unicode normalization ({@link TextNormalizer}), after
  * stripping inline HTML comments and tags that could split injection keywords, and after single-hop
  * decoding of embedded Base64 / Base64URL spans. Structured content is walked through {@link
- * ArgumentScanner} within the remaining {@link ScanBudget}.
+ * ArgumentScanner} within the remaining {@link ScanBudget}. Text findings retain the highest
+ * matching severity per rule ID and path.
  */
 public final class ResultScanner {
 
@@ -73,7 +73,9 @@ public final class ResultScanner {
         continue;
       }
       visited++;
-      perText.add(scanText(textContents.get(index), "result.text[" + index + "]", rules));
+      List<ScanResult.Finding> findings = new ArrayList<>();
+      complete &= scanText(textContents.get(index), "result.text[" + index + "]", rules, findings);
+      perText.add(findings);
     }
 
     List<ScanResult.Finding> structuredFindings = List.of();
@@ -85,7 +87,7 @@ public final class ResultScanner {
         ScanResult structured =
             ArgumentScanner.scan(
                 structuredContent, rules, new ScanBudget(remaining, budget.maxDepth()));
-        complete = structured.complete();
+        complete &= structured.complete();
         structuredFindings =
             structured.findings().stream()
                 .map(
@@ -100,52 +102,61 @@ public final class ResultScanner {
     return new ResultScanResult(perText, structuredFindings, complete);
   }
 
-  private static List<ScanResult.Finding> scanText(
-      String text, String path, List<InjectionRule> rules) {
-    List<ScanResult.Finding> findings = new ArrayList<>();
-    Set<String> matchedRuleIds = new HashSet<>();
-    String normalized = TextNormalizer.normalize(text);
-    collectMatches(normalized, path, rules, matchedRuleIds, findings);
+  private static boolean scanText(
+      String text, String path, List<InjectionRule> rules, List<ScanResult.Finding> findings) {
+    Optional<String> candidate = TextNormalizer.tryNormalize(text);
+    if (candidate.isEmpty()) {
+      return false;
+    }
+    Map<String, ScanResult.Finding> matches = new LinkedHashMap<>();
+    String normalized = candidate.get();
+    collectMatches(normalized, path, rules, matches);
 
     if (normalized.indexOf('<') >= 0) {
       String stripped = stripHtmlMarkup(normalized);
-      collectMatches(stripped, path, rules, matchedRuleIds, findings);
+      collectMatches(stripped, path, rules, matches);
     }
 
-    scanEmbeddedBase64(text, path + "(base64)", rules, findings);
-    return findings;
+    findings.addAll(matches.values());
+    return scanEmbeddedBase64(text, path + "(base64)", rules, findings);
   }
 
   private static void collectMatches(
       String candidate,
       String path,
       List<InjectionRule> rules,
-      Set<String> seenRuleIds,
-      List<ScanResult.Finding> sink) {
+      Map<String, ScanResult.Finding> matches) {
     for (InjectionRule rule : rules) {
-      if (seenRuleIds.contains(rule.id())) {
+      ScanResult.Finding previous = matches.get(rule.id());
+      if (previous != null && previous.severity().compareTo(rule.severity()) >= 0) {
         continue;
       }
       if (rule.matches(candidate)) {
-        seenRuleIds.add(rule.id());
-        sink.add(new ScanResult.Finding(rule.id(), rule.severity(), path));
+        matches.put(rule.id(), new ScanResult.Finding(rule.id(), rule.severity(), path));
       }
     }
   }
 
-  private static void scanEmbeddedBase64(
+  private static boolean scanEmbeddedBase64(
       String text, String path, List<InjectionRule> rules, List<ScanResult.Finding> sink) {
-    Set<String> seenDecodedRules = new HashSet<>();
+    Map<String, ScanResult.Finding> matches = new LinkedHashMap<>();
     Matcher matcher = BASE64_SPAN.matcher(text);
     int inspected = 0;
+    boolean complete = true;
     while (inspected < MAX_BASE64_SPANS && matcher.find()) {
       inspected++;
       Optional<String> decoded = decodePrintableBase64(matcher.group(1));
       if (decoded.isPresent()) {
-        String normalized = TextNormalizer.normalize(decoded.get());
-        collectMatches(normalized, path, rules, seenDecodedRules, sink);
+        Optional<String> normalized = TextNormalizer.tryNormalize(decoded.get());
+        if (normalized.isPresent()) {
+          collectMatches(normalized.get(), path, rules, matches);
+        } else {
+          complete = false;
+        }
       }
     }
+    sink.addAll(matches.values());
+    return complete;
   }
 
   private static Optional<String> decodePrintableBase64(String token) {
@@ -198,33 +209,40 @@ public final class ResultScanner {
   static String stripHtmlMarkup(String text) {
     StringBuilder out = new StringBuilder(text.length());
     int index = 0;
+    boolean commentEndAbsent = false;
     while (index < text.length()) {
-      int next = skipMarkupAt(text, index);
-      if (next > index) {
-        index = next;
-      } else {
-        out.append(text.charAt(index));
-        index++;
+      char ch = text.charAt(index);
+      if (ch == '<') {
+        if (text.startsWith("<!--", index)) {
+          if (!commentEndAbsent) {
+            int end = text.indexOf("-->", index + 4);
+            if (end >= 0) {
+              index = end + 3;
+              continue;
+            }
+            // No later opener can have a terminator in this suffix.
+            commentEndAbsent = true;
+          }
+        } else {
+          int end = boundedTagEnd(text, index);
+          if (end >= 0) {
+            index = end + 1;
+            continue;
+          }
+        }
       }
+      out.append(ch);
+      index++;
     }
     return out.toString();
   }
 
-  private static int skipMarkupAt(String text, int index) {
-    if (text.charAt(index) != '<') {
-      return index;
+  private static int boundedTagEnd(String text, int index) {
+    if (index + 1 >= text.length() || !isTagStart(text.charAt(index + 1))) {
+      return -1;
     }
-    if (text.startsWith("<!--", index)) {
-      int end = text.indexOf("-->", index + 4);
-      return end >= 0 ? end + 3 : index;
-    }
-    if (index + 1 < text.length() && isTagStart(text.charAt(index + 1))) {
-      int end = text.indexOf('>', index + 2);
-      if (end >= 0 && end - index <= MAX_TAG_LENGTH) {
-        return end + 1;
-      }
-    }
-    return index;
+    int limit = index + Math.min(text.length() - index, MAX_TAG_LENGTH + 1);
+    return text.indexOf('>', index + 2, limit);
   }
 
   private static boolean isTagStart(char ch) {

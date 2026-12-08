@@ -21,10 +21,17 @@ import java.util.Objects;
 import java.util.Optional;
 
 /** Outcome of scanning one invocation's arguments against the active rules. */
-public record ScanResult(List<Finding> findings, boolean complete) {
+public record ScanResult(
+    List<Finding> findings, boolean complete, boolean normalizationLimitExceeded) {
 
   public ScanResult {
     findings = List.copyOf(Objects.requireNonNull(findings, "findings"));
+    complete = complete && !normalizationLimitExceeded;
+  }
+
+  /** A result that did not exceed the normalization limit. */
+  public ScanResult(List<Finding> findings, boolean complete) {
+    this(findings, complete, false);
   }
 
   /** A result from a walk that finished. */

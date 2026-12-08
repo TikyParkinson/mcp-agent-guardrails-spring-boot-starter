@@ -16,8 +16,10 @@
 package io.github.tikyparkinson.mcpguardrails.credentialleak.domain;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -27,9 +29,9 @@ import java.util.regex.Pattern;
  *
  * <p>Only the {@code secretGroup} of each pattern is replaced, so the key in front of the value
  * survives: {@code DB_PASSWORD=hunter2000} becomes {@code
- * DB_PASSWORD=[REDACTED:credential-assignment]} instead of {@code DB_[REDACTED:…]}. The text is
- * rewritten pattern by pattern, after redacting any built-in PEM blocks, so later patterns see what
- * the earlier ones already sanitized and cannot match a value that is already gone.
+ * DB_PASSWORD=[REDACTED:credential-assignment]} instead of {@code DB_[REDACTED:…]}. All detectors
+ * inspect the original text. Overlapping sensitive ranges are replaced together, using the earliest
+ * detector's marker.
  */
 public final class SecretRedactor {
 
@@ -54,113 +56,121 @@ public final class SecretRedactor {
     if (patterns.isEmpty()) {
       return new RedactedText(text, List.of());
     }
-    String current = text;
+    List<SensitiveSpan> spans = new ArrayList<>();
     List<SecretFinding> findings = new ArrayList<>();
-    // Inspect PEM boundaries before any other pattern can rewrite part of the envelope.
-    if (patterns.contains(BuiltInSecretPatterns.PRIVATE_KEY)) {
-      RedactedText pem = redactPrivateKeys(current, location);
-      if (!pem.complete()) {
-        return pem;
-      }
-      current = pem.sanitizedText();
-      findings.addAll(pem.findings());
-    }
+    int order = 0;
     for (SecretPattern pattern : patterns) {
       if (pattern.equals(BuiltInSecretPatterns.PRIVATE_KEY)) {
-        continue;
+        if (!collectPrivateKeys(text, order, location, spans, findings)) {
+          return new RedactedText(marker(pattern.id()), findings, false);
+        }
+      } else {
+        collectMatches(text, pattern, order, location, spans, findings);
       }
-      RedactedText step = apply(pattern, current, location);
-      current = step.sanitizedText();
-      findings.addAll(step.findings());
+      order++;
     }
-    RedactedText decodedStep = redactEncodedSpans(current, patterns, location);
-    findings.addAll(decodedStep.findings());
-    return new RedactedText(decodedStep.sanitizedText(), findings);
+    collectEncodedMatches(text, patterns, location + "(base64)", spans, findings);
+    return new RedactedText(replaceSpans(text, spans), findings);
   }
 
-  private static RedactedText redactPrivateKeys(String text, String location) {
+  private static boolean collectPrivateKeys(
+      String text,
+      int order,
+      String location,
+      List<SensitiveSpan> spans,
+      List<SecretFinding> findings) {
     Matcher boundary = PRIVATE_KEY_BOUNDARY.matcher(text);
     SecretPattern pem = BuiltInSecretPatterns.PRIVATE_KEY;
-    StringBuilder sanitized = new StringBuilder();
-    List<SecretFinding> findings = new ArrayList<>();
-    int copiedUpTo = 0;
     while (boundary.find()) {
       String label = boundary.group(1);
       if (label == null) {
         continue;
       }
-      sanitized.append(text, copiedUpTo, boundary.start()).append(marker(pem.id()));
+      int start = boundary.start();
       findings.add(new SecretFinding(pem.id(), pem.severity(), location));
       // Never cross a second opening delimiter or accept a footer for a different key type.
       if (!boundary.find() || !label.equalsIgnoreCase(boundary.group(2))) {
-        return new RedactedText(marker(pem.id()), findings, false);
+        return false;
       }
-      copiedUpTo = boundary.end();
+      spans.add(new SensitiveSpan(start, boundary.end(), order, pem.id()));
     }
-    sanitized.append(text, copiedUpTo, text.length());
-    return new RedactedText(sanitized.toString(), findings);
+    return true;
   }
 
-  private static RedactedText redactEncodedSpans(
-      String text, List<SecretPattern> patterns, String location) {
-    List<Base64Decoder.DecodedSpan> spans = Base64Decoder.findEmbedded(text);
-    if (spans.isEmpty()) {
-      return new RedactedText(text, List.of());
+  private static void collectMatches(
+      String text,
+      SecretPattern pattern,
+      int order,
+      String location,
+      List<SensitiveSpan> spans,
+      List<SecretFinding> findings) {
+    SecretMatches matches = SecretMatches.forPattern(pattern, text);
+    for (Optional<SecretMatches.Span> match = matches.next();
+        match.isPresent();
+        match = matches.next()) {
+      SecretMatches.Span span = match.orElseThrow();
+      spans.add(new SensitiveSpan(span.start(), span.end(), order, pattern.id()));
+      findings.add(new SecretFinding(pattern.id(), pattern.severity(), location));
     }
-    String encodedLocation = location + "(base64)";
-    StringBuilder sanitized = new StringBuilder();
-    List<SecretFinding> findings = new ArrayList<>();
-    int copiedUpTo = 0;
-    for (Base64Decoder.DecodedSpan span : spans) {
-      List<SecretFinding> spanFindings = scanDecoded(span.decodedText(), patterns, encodedLocation);
+  }
+
+  private static void collectEncodedMatches(
+      String text,
+      List<SecretPattern> patterns,
+      String location,
+      List<SensitiveSpan> spans,
+      List<SecretFinding> findings) {
+    for (Base64Decoder.DecodedSpan span : Base64Decoder.findEmbedded(text)) {
+      List<SecretFinding> spanFindings = scanDecoded(span.decodedText(), patterns, location);
       if (!spanFindings.isEmpty()) {
-        sanitized
-            .append(text, copiedUpTo, span.start())
-            .append(marker(spanFindings.getFirst().patternId()));
-        copiedUpTo = span.end();
+        spans.add(
+            new SensitiveSpan(
+                span.start(), span.end(), patterns.size(), spanFindings.getFirst().patternId()));
         findings.addAll(spanFindings);
       }
     }
-    if (findings.isEmpty()) {
-      return new RedactedText(text, List.of());
-    }
-    sanitized.append(text, copiedUpTo, text.length());
-    return new RedactedText(sanitized.toString(), findings);
   }
 
   private static List<SecretFinding> scanDecoded(
       String decoded, List<SecretPattern> patterns, String location) {
     List<SecretFinding> findings = new ArrayList<>();
     for (SecretPattern pattern : patterns) {
-      Matcher matcher = pattern.pattern().matcher(decoded);
-      while (matcher.find()) {
+      SecretMatches matches = SecretMatches.forPattern(pattern, decoded);
+      while (matches.next().isPresent()) {
         findings.add(new SecretFinding(pattern.id(), pattern.severity(), location));
       }
     }
     return findings;
   }
 
-  private static RedactedText apply(SecretPattern pattern, String text, String location) {
-    Matcher matcher = pattern.pattern().matcher(text);
-    StringBuilder sanitized = new StringBuilder();
-    List<SecretFinding> findings = new ArrayList<>();
-    int copiedUpTo = 0;
-    while (matcher.find()) {
-      int group = redactableGroup(matcher, pattern.secretGroup());
-      sanitized.append(text, copiedUpTo, matcher.start(group)).append(marker(pattern.id()));
-      copiedUpTo = matcher.end(group);
-      findings.add(new SecretFinding(pattern.id(), pattern.severity(), location));
+  private static String replaceSpans(String text, List<SensitiveSpan> spans) {
+    if (spans.isEmpty()) {
+      return text;
     }
-    sanitized.append(text, copiedUpTo, text.length());
-    return new RedactedText(sanitized.toString(), findings);
+    spans.sort(Comparator.comparingInt(SensitiveSpan::start).thenComparingInt(SensitiveSpan::end));
+    StringBuilder sanitized = new StringBuilder();
+    int copiedUpTo = 0;
+    SensitiveSpan current = spans.getFirst();
+    for (int index = 1; index < spans.size(); index++) {
+      SensitiveSpan next = spans.get(index);
+      if (next.start() < current.end()) {
+        current = current.merge(next);
+      } else {
+        sanitized.append(text, copiedUpTo, current.start()).append(marker(current.patternId()));
+        copiedUpTo = current.end();
+        current = next;
+      }
+    }
+    sanitized.append(text, copiedUpTo, current.start()).append(marker(current.patternId()));
+    return sanitized.append(text, current.end(), text.length()).toString();
   }
 
-  /**
-   * Falls back to the whole match when the configured group did not take part in it: a custom
-   * pattern with an optional group must never leave the value in place.
-   */
-  private static int redactableGroup(Matcher matcher, int secretGroup) {
-    return matcher.start(secretGroup) < 0 ? 0 : secretGroup;
+  private record SensitiveSpan(int start, int end, int order, String patternId) {
+    SensitiveSpan merge(SensitiveSpan next) {
+      SensitiveSpan preferred = order <= next.order ? this : next;
+      return new SensitiveSpan(
+          start, Math.max(end, next.end), preferred.order, preferred.patternId);
+    }
   }
 
   private static String marker(String patternId) {

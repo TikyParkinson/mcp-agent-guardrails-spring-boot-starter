@@ -20,9 +20,13 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class CanonicalArgumentsTest {
@@ -133,6 +137,66 @@ class CanonicalArgumentsTest {
     // when rendered
     // then it fails rather than rendering something that looks like empty arguments
     assertThrows(NullPointerException.class, () -> CanonicalArguments.of(null));
+  }
+
+  @Test
+  void shouldPreserveRenderingWhenACollectionIsSharedWithinTheBudget() {
+    List<Integer> shared = List.of(1);
+    Map<String, Object> sharedArguments = Map.of("first", shared, "second", shared);
+    Map<String, Object> copiedArguments = Map.of("first", List.of(1), "second", List.of(1));
+    assertEquals(CanonicalArguments.of(copiedArguments), CanonicalArguments.of(sharedArguments));
+  }
+
+  @Test
+  void shouldRejectWhenACollectionRefersToAnAncestor() {
+    List<Object> items = new ArrayList<>();
+    Map<String, Object> arguments = Map.of("items", items);
+    items.add(arguments);
+    assertThrows(
+        CanonicalArguments.InspectionException.class, () -> CanonicalArguments.of(arguments));
+  }
+
+  @Test
+  void shouldRejectWhenSharedCollectionsExceedTheVisitBudgetTogether() {
+    List<Integer> shared = Collections.nCopies(CanonicalArguments.MAX_VISITS / 2, 1);
+    assertTrue(CanonicalArguments.of(Map.of("items", shared)).startsWith("M1:"));
+    Map<String, Object> arguments = Map.of("first", shared, "second", shared);
+    CanonicalArguments.InspectionException failure =
+        assertThrows(
+            CanonicalArguments.InspectionException.class, () -> CanonicalArguments.of(arguments));
+    assertEquals("Canonical argument visit limit exceeded", failure.getMessage());
+  }
+
+  @Test
+  void shouldRejectWhenMapEntriesExceedTheVisitBudgetBeforeRenderingValues() {
+    Map<String, Object> arguments =
+        IntStream.range(0, CanonicalArguments.MAX_VISITS)
+            .boxed()
+            .collect(Collectors.toMap(String::valueOf, ignored -> (Object) 1));
+    CanonicalArguments.InspectionException failure =
+        assertThrows(
+            CanonicalArguments.InspectionException.class, () -> CanonicalArguments.of(arguments));
+    assertEquals("Canonical argument visit limit exceeded", failure.getMessage());
+  }
+
+  @Test
+  void shouldRejectWhenANestedMapUsesACollectionAsAKey() {
+    Map<String, Object> arguments = Map.of("nested", Map.of(List.of(1), "value"));
+    CanonicalArguments.InspectionException failure =
+        assertThrows(
+            CanonicalArguments.InspectionException.class, () -> CanonicalArguments.of(arguments));
+    assertEquals("Collection key in canonical arguments", failure.getMessage());
+  }
+
+  @Test
+  void shouldRejectWhenTextExceedsTheCharacterBudgetTogether() {
+    String text = "x".repeat(CanonicalArguments.MAX_CHARACTERS / 2);
+    assertTrue(CanonicalArguments.of(Map.of("first", text)).endsWith(";};"));
+    Map<String, Object> arguments = Map.of("first", text, "second", text);
+    CanonicalArguments.InspectionException failure =
+        assertThrows(
+            CanonicalArguments.InspectionException.class, () -> CanonicalArguments.of(arguments));
+    assertEquals("Canonical argument character limit exceeded", failure.getMessage());
   }
 
   private static Map<String, Object> nest(int depth, Object leaf) {

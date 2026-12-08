@@ -92,17 +92,16 @@ Ambos servicios ganan el mismo paso, y ninguno cambia de firma.
 1. Se aplana con presupuesto. El recorrido lleva la cuenta de nodos visitados y de profundidad.
 2. Si se agota cualquiera de los dos topes, el recorrido para y marca `complete = false`.
 3. Se aplican los patrones o las reglas a lo recorrido, como hasta ahora.
-4. **Si hay hallazgos**, gana el hallazgo: el veredicto es el de siempre (`Deny` / `Escalate`), con
-   su motivo concreto. Que además el recorrido quedara incompleto no cambia nada — ya hay una razón
-   mejor para parar la llamada.
-5. **Si no hay hallazgos y `complete == false`**, el veredicto es `Deny` con el motivo
-   `arguments too large to scan (limit: N nodes, M levels)`. Un argumento que no se ha podido
-   mirar no es un argumento limpio.
+4. **Si hay hallazgos**, se conserva su motivo concreto. En `credential-leak`, un recorrido
+   incompleto siempre devuelve `Deny`: una aprobación ejecutaría la llamada con los argumentos
+   originales sin inspeccionar el resto. En un escaneo completo, se aplica la acción configurada.
+   En `injection-guard`, el hallazgo sigue determinando el veredicto.
+5. **Si no hay hallazgos y `complete == false`**, el veredicto es `Deny` con un motivo genérico
+   de escaneo incompleto. Un argumento que no se ha podido mirar no es un argumento limpio.
 6. Si no hay hallazgos y el recorrido fue completo, `Allow`, como siempre.
 
-El orden del punto 4 importa: **el motivo que llega al agente debe ser el más específico
-disponible**. «Se detectó una credencial» le dice qué corregir; «no pude escanear» le dice que
-pruebe con otra forma.
+**El motivo que llega al agente debe ser el más específico disponible.** «Se detectó una
+credencial» le dice qué corregir; «no pude escanear» le dice que pruebe con otra forma.
 
 ## 5. Adaptadores esperados
 
@@ -133,6 +132,8 @@ falle es posible, pero falla cerrado: el peor resultado es denegar de más.
 **Ninguna nueva** en ninguno de los dos módulos.
 
 ## 8. Diagrama del hexágono
+
+En la rama con hallazgos, `credential-leak` solo puede escalar cuando `complete == true`.
 
 ```
    argumentos de la tool

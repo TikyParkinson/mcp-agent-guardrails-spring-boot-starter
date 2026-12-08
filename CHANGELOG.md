@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `credential-leak`: enforce the scan node budget for containers and non-string values
 - `credential-leak`: redact the full span of overlapping secret matches in tool results
 - `credential-leak`: deny tool calls when argument scanning is incomplete
 - `injection-guard`: bound markup stripping work during outbound result inspection

@@ -30,6 +30,7 @@ class DestinationTest {
     "example.com., example.com",
     "example.com..., example.com",
     "'  api.github.com  ', api.github.com",
+    "'  [Example.COM...]  ', example.com",
   })
   void shouldNormalizeCaseAndTrailingDotsWhenBuilt(String raw, String expected) {
     // given / when / then

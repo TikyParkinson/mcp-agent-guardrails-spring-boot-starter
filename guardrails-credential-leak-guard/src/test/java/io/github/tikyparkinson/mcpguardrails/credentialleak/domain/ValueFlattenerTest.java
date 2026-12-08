@@ -161,6 +161,19 @@ class ValueFlattenerTest {
   }
 
   @Test
+  void shouldChargeContainersAndNonStringValuesWhenWalkingAList() {
+    Map<String, Object> values = Map.of("items", List.of(42, Map.of(), "text"));
+
+    FlattenedArguments truncated = ValueFlattener.flatten(values, new ScanBudget(4, 64));
+    FlattenedArguments exactFit = ValueFlattener.flatten(values, new ScanBudget(5, 64));
+
+    assertFalse(truncated.complete());
+    assertEquals(List.of(new FlattenedValue("{key#0}", "items")), truncated.values());
+    assertTrue(exactFit.complete());
+    assertEquals(new FlattenedValue("{value#0}[2]", "text"), exactFit.values().getLast());
+  }
+
+  @Test
   void shouldStopEarlyWhenGivenASmallerBudget() {
     // given a budget of three nodes and a structure with more
     Map<String, Object> values = Map.of("a", "1", "b", "2", "c", "3", "d", "4");

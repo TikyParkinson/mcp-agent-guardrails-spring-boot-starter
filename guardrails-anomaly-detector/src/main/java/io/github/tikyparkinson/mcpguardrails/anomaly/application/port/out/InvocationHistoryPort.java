@@ -34,7 +34,8 @@ public interface InvocationHistoryPort {
 
   /**
    * The agent's history split at {@code windowStart}: what happened from that instant onwards
-   * (inclusive) and the baseline before it. Never null.
+   * (inclusive) and the baseline before it. Mark the window as compacted if count compaction
+   * removed records inside it. Never null.
    */
   AgentHistory historyOf(String agentId, Instant windowStart);
 }

@@ -17,9 +17,14 @@ package io.github.tikyparkinson.mcpguardrails.credentialleak.domain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -66,6 +71,56 @@ class BuiltInSecretPatternsTest {
     assertEquals(
         List.of(patternId.strip() + "@result.text[0]"),
         redacted.findings().stream().map(SecretFinding::describe).toList());
+  }
+
+  @Test
+  void shouldKeepMatchBoundsWhenJwtIsEmbeddedInOtherText() {
+    String jwt = "eYjabcdef_-.EYJabcdefgh.ABcdef_-";
+    String text = "eyJshort.word," + "label" + jwt + "!" + jwt + "?";
+
+    RedactedText redacted = redact(text);
+
+    assertEquals("eyJshort.word,label[REDACTED:jwt]![REDACTED:jwt]?", redacted.sanitizedText());
+    assertEquals(2, redacted.findings().size());
+    assertEquals(
+        1,
+        SecretScanner.scan(Map.of("value", text), BuiltInSecretPatterns.defaults(), "arguments")
+            .findings()
+            .size());
+  }
+
+  @Test
+  void shouldFinishScanningRepeatedJwtPrefixesAndRedactFollowingToken() {
+    String prefix = "eyJ".repeat(40_000);
+    String token = "eyJabcdefgh.eyJabcdefgh.abcdefgh";
+    String text = prefix + "!" + token;
+
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          SecretScanResult scan =
+              SecretScanner.scan(
+                  Map.of("value", text), BuiltInSecretPatterns.defaults(), "arguments");
+          assertEquals(1, scan.findings().size());
+          assertEquals(prefix + "![REDACTED:jwt]", redact(text).sanitizedText());
+        });
+  }
+
+  @Test
+  void shouldDetectJwtWhenItIsInsideEncodedText() {
+    String jwt = "eyJabcdefgh.eyJabcdefgh.ABcdef_-";
+    String encoded = Base64.getEncoder().encodeToString(jwt.getBytes(StandardCharsets.UTF_8));
+
+    RedactedText redacted = redact(encoded);
+
+    assertEquals("[REDACTED:jwt]", redacted.sanitizedText());
+    assertEquals(
+        List.of(new SecretFinding("jwt", SecretSeverity.CONFIRMED, "result.text[0](base64)")),
+        redacted.findings());
+    assertEquals(
+        List.of(new SecretFinding("jwt", SecretSeverity.CONFIRMED, "arguments.{value#0}(base64)")),
+        SecretScanner.scan(Map.of("value", encoded), BuiltInSecretPatterns.defaults(), "arguments")
+            .findings());
   }
 
   @ParameterizedTest(name = "{0} -> {1}")
@@ -173,5 +228,46 @@ class BuiltInSecretPatternsTest {
 
     // then
     assertFalse(sanitized.contains("s3cr3t"));
+  }
+
+  @Test
+  void shouldKeepExistingPasswordBoundariesWhenAConnectionStringContainsPunctuation() {
+    String text = "MYSQL://user@realm:a:/b😀@db;redis://u:@db MONGODB+SRV://admin:x@host";
+
+    RedactedText redacted = redact(text);
+
+    assertEquals(
+        "MYSQL://user@realm:[REDACTED:connection-string-password]@db;redis://u:@db"
+            + " MONGODB+SRV://admin:[REDACTED:connection-string-password]@host",
+        redacted.sanitizedText());
+    assertEquals(2, redacted.findings().size());
+  }
+
+  @Test
+  void shouldFinishScanningLargeUnterminatedConnectionCandidates() {
+    String text = "mysql://user:".repeat((1024 * 1024) / 13);
+    List<SecretPattern> patterns = BuiltInSecretPatterns.defaults();
+
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          SecretScanResult scan = SecretScanner.scan(Map.of(text, text), patterns, "arguments");
+          assertTrue(scan.complete());
+          assertTrue(scan.clean());
+          assertEquals(text, redact(text).sanitizedText());
+        });
+  }
+
+  @Test
+  void shouldRedactEncodedConnectionPasswordAfterManyUnterminatedCandidates() {
+    String decoded = "mysql://user:".repeat(3700) + " redis://u:sample@host";
+    String encoded = Base64.getEncoder().encodeToString(decoded.getBytes(StandardCharsets.UTF_8));
+
+    RedactedText result = redact("payload=" + encoded);
+
+    assertEquals("payload=[REDACTED:connection-string-password]", result.sanitizedText());
+    assertEquals(
+        List.of("connection-string-password@result.text[0](base64)"),
+        result.findings().stream().map(SecretFinding::describe).toList());
   }
 }

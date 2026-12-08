@@ -65,6 +65,8 @@ record InvocationRecord(
  * toolsBeforeWindow:       herramientas que el agente usó ANTES de la ventana — la línea base.
  * invocationsBeforeWindow: cuántas invocaciones componen esa línea base (para el arranque en
  *                          frío: sin historial suficiente, la heurística de base no opina).
+ * windowCompacted: el límite de tamaño eliminó registros dentro de la ventana. La línea base
+ *                  puede estar incompleta si el resumen plegado cruza el inicio de la ventana.
  * Invariantes: colecciones inmutables y no null; invocationsBeforeWindow >= 0.
  *
  * Nota de implementación para el adaptador: los dos últimos campos NO pueden derivarse solo de
@@ -74,16 +76,18 @@ record InvocationRecord(
 record AgentHistory(
     List<InvocationRecord> withinWindow,
     Set<String> toolsBeforeWindow,
-    long invocationsBeforeWindow) {}
+    long invocationsBeforeWindow,
+    boolean windowCompacted) {}
 
-/** Qué heurística disparó. El nombre entra en el motivo, así que es parte del contrato. */
-enum AnomalyKind { REPETITION_LOOP, NOVEL_TOOL_BURST }
+/** Qué motivó el escalado. El nombre entra en el motivo, así que es parte del contrato. */
+enum AnomalyKind { REPETITION_LOOP, NOVEL_TOOL_BURST, HISTORY_WINDOW_COMPACTED }
 
 /**
  * Señal detectada, con los números que la justifican para que el operador pueda comprobarla.
  * observed: valor medido (repeticiones, o herramientas nuevas).
  * threshold: umbral configurado que se superó.
  * subject: qué se repitió (nombre de tool) o las tools nuevas, separadas por ", ".
+ * Para HISTORY_WINDOW_COMPACTED: observed = threshold = 1 y subject = "history".
  * Invariantes: kind no null; subject no blank; observed >= threshold; threshold >= 1.
  */
 record AnomalySignal(AnomalyKind kind, int observed, int threshold, String subject) {
@@ -119,7 +123,9 @@ record AnomalyPolicy(
  *      novelToolThreshold, señal con subject = esas tools ordenadas alfabéticamente y unidas
  *      por ", " (orden estable ⇒ motivo reproducible).
  *
- * Las dos son independientes: pueden dispararse a la vez y ambas señales viajan en el veredicto.
+ * Si windowCompacted es true, H2 se sustituye por HISTORY_WINDOW_COMPACTED: no se puede
+ * verificar la novedad. H1 sigue evaluando los registros disponibles y su señal puede coexistir.
+ * Con una ventana completa, ambas heurísticas pueden dispararse a la vez.
  */
 final class AnomalyAnalyzer { ... }
 
@@ -132,6 +138,17 @@ final class AnomalyAnalyzer { ... }
  */
 final class CanonicalArguments { ... }
 ```
+
+El renderizado también tiene un presupuesto acumulado por invocación: 10.000 visitas
+(entradas de mapa y valores, incluidas las apariciones repetidas) y 1.048.576 unidades UTF-16
+de salida canónica. Las colecciones se comparan por identidad en la ruta activa para detectar
+ciclos. Una colección compartida fuera de esa ruta se renderiza como antes y consume presupuesto
+en cada aparición. Se conserva el marcador de profundidad para los valores que quedan sin explorar.
+
+No se admiten colecciones como claves de mapa: convertirlas a texto recorrería el grafo fuera del
+presupuesto. Si se agota un presupuesto, se detecta un ciclo o se encuentra una de esas claves,
+se lanza `CanonicalArguments.InspectionException` antes de generar la huella o escribir el historial. La cadena aplica su política de fallo
+cerrado (`Deny`); los resultados de las heurísticas siguen siendo `Allow` o `Escalate`.
 
 ## 3. Puertos (contratos de application)
 
@@ -164,7 +181,8 @@ public interface InvocationHistoryPort {
 
   /**
    * Historial del agente partido por {@code windowStart}: lo ocurrido desde ese instante
-   * (inclusive) y la línea base anterior. Nunca null.
+   * (inclusive) y la línea base anterior. Si el recorte por tamaño elimina registros
+   * de la ventana, devuelve windowCompacted = true. Nunca null.
    */
   AgentHistory historyOf(String agentId, Instant windowStart);
 }
@@ -229,22 +247,19 @@ distintos:
 | Dato | Sirve a | Retención |
 |---|---|---|
 | `Deque<InvocationRecord>` (pesado: huella por invocación) | H1 | tiempo **y** tamaño |
-| Resumen de línea base: `foldedCount` + `foldedTools` | H2 | solo tiempo |
+| Resumen plegado: `foldedCount`, `foldedTools`, `foldedUpTo` | H2 | solo tiempo |
 
 - Estructura: `ConcurrentHashMap<String, AgentWindow>` por agente, con la escritura sobre cada
   `AgentWindow` sincronizada (un `Deque` no es seguro bajo concurrencia por sí mismo).
-- Al superar `maxRecordsPerAgent` se descartan los registros **más antiguos**, pero no se
-  olvidan: cada uno **se pliega** en el resumen (`foldedCount++`, `foldedTools.add(toolName)`).
-  Plegar en vez de borrar es lo que impide que el recorte por tamaño ciegue a H2.
+- Al superar `maxRecordsPerAgent` se pliegan los primeros registros de la cola en el resumen:
+  se acumulan su número y sus herramientas, y se conserva el mayor `occurredAt` plegado.
 - `retention` descarta por tiempo tanto los registros como el resumen del agente.
-- `historyOf(agentId, windowStart)` compone:
-  - `withinWindow` = registros retenidos con `occurredAt >= windowStart`;
-  - `toolsBeforeWindow` = `foldedTools` ∪ tools de los registros anteriores a la ventana;
-  - `invocationsBeforeWindow` = `foldedCount` + nº de registros anteriores a la ventana.
-- Caso límite documentado: si la ventana contiene **más** invocaciones que
-  `maxRecordsPerAgent`, parte de lo plegado pertenece en realidad a la ventana y se contabiliza
-  como línea base. El sesgo es hacia **detectar**, no hacia callar: en ese escenario —un agente
-  enumerando cientos de herramientas por minuto— H2 dispara, que es lo que se busca.
+- `historyOf(agentId, windowStart)` separa los registros retenidos en ventana
+  (`occurredAt >= windowStart`) y línea base (`occurredAt < windowStart`).
+- El resumen se añade a la línea base solo si su mayor instante es estrictamente anterior a
+  `windowStart`. Si se solapa con la ventana, se omite el resumen de la línea base y se marca
+  `windowCompacted`: el detector escala por historial incompleto, sin afirmar que hubo una
+  ráfaga. El análisis normal se reanuda cuando la ventana deja atrás el resumen plegado.
 - El resumen es barato: su tamaño lo acota el número de herramientas del servidor (decenas), no
   el tráfico.
 
@@ -279,6 +294,16 @@ Prefijo `mcp.guardrails.anomaly`. Record `GuardrailsAnomalyProperties` con `@Con
 | `baseline-min-invocations` | `long` | `20` | Invocaciones previas necesarias para que H2 se active (arranque en frío). |
 | `retention` | `Duration` | `PT30M` | Cuánto conserva el adaptador por defecto, registros y resumen. Debe ser ≥ `window`. |
 | `max-records-per-agent` | `int` | `500` | Tope de registros **detallados** por agente. Al superarlo, los más antiguos se pliegan en el resumen de línea base en vez de perderse (§5.2). |
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:54148666101dc4a175a0610d7879c89658e7536a9deb9c780d6e5877855c6c4b -->
+
+Con el detector habilitado, el starter rechaza al arrancar un `max-records-per-agent`
+menor que `repeat-threshold` si usa el adaptador de historial por defecto: H1 solo cuenta
+las huellas retenidas. Esta validación del tope no se aplica a un historial personalizado.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ```yaml
 mcp:
@@ -382,6 +407,9 @@ distinto de core (ARCHITECTURE.md §5). El hash usa `java.security.MessageDigest
    por arranque en frío, mientras H1 tampoco disparaba porque todas las huellas son distintas.
    **El agente que más interesa detectar pasaba inadvertido.** Por eso el resumen de línea base
    (§5.2) es un dato aparte que el recorte por tamaño alimenta en vez de destruir.
+   Si el resumen aún se solapa con la ventana, se escala por falta de evidencia sin aplicar
+   el mínimo de línea base de H2. Esto también puede escalar tráfico legítimo que exceda el
+   tope dentro de la ventana.
 
 5. **La invocación en curso entra en la ventana antes de analizar.** Así el bucle se corta en la
    llamada que alcanza el umbral y no una después. El coste es que el guardrail escribe en el

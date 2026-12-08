@@ -156,8 +156,9 @@ public final class InMemoryInvocationHistoryAdapter implements InvocationHistory
     synchronized AgentHistory read(Instant windowStart, Duration retention) {
       expire(windowStart, retention);
       List<InvocationRecord> withinWindow = new ArrayList<>();
-      Set<String> baselineTools = new HashSet<>(foldedTools);
-      long baselineCount = foldedCount;
+      boolean windowCompacted = foldedUpTo != null && !foldedUpTo.isBefore(windowStart);
+      Set<String> baselineTools = windowCompacted ? new HashSet<>() : new HashSet<>(foldedTools);
+      long baselineCount = windowCompacted ? 0L : foldedCount;
       for (InvocationRecord invocation : records) {
         if (invocation.occurredAt().isBefore(windowStart)) {
           baselineTools.add(invocation.toolName());
@@ -166,7 +167,7 @@ public final class InMemoryInvocationHistoryAdapter implements InvocationHistory
           withinWindow.add(invocation);
         }
       }
-      return new AgentHistory(withinWindow, baselineTools, baselineCount);
+      return new AgentHistory(withinWindow, baselineTools, baselineCount, windowCompacted);
     }
 
     synchronized boolean isExpired(Instant now, Duration retention) {

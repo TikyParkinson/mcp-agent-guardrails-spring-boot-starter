@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `trifecta-correlator`: preserve the latest session activity when invocations are processed out of order
 - `anomaly-detector`: escalate when history compaction makes tool novelty unverifiable
 - `egress-control`: remove trailing dots from destination hosts in a single pass
 - `credential-leak`: enforce the scan node budget for containers and non-string values

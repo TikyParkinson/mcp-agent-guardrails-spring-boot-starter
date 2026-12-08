@@ -73,7 +73,9 @@ public final class ResultScanner {
         continue;
       }
       visited++;
-      perText.add(scanText(textContents.get(index), "result.text[" + index + "]", rules));
+      List<ScanResult.Finding> findings = new ArrayList<>();
+      complete &= scanText(textContents.get(index), "result.text[" + index + "]", rules, findings);
+      perText.add(findings);
     }
 
     List<ScanResult.Finding> structuredFindings = List.of();
@@ -85,7 +87,7 @@ public final class ResultScanner {
         ScanResult structured =
             ArgumentScanner.scan(
                 structuredContent, rules, new ScanBudget(remaining, budget.maxDepth()));
-        complete = structured.complete();
+        complete &= structured.complete();
         structuredFindings =
             structured.findings().stream()
                 .map(
@@ -100,11 +102,14 @@ public final class ResultScanner {
     return new ResultScanResult(perText, structuredFindings, complete);
   }
 
-  private static List<ScanResult.Finding> scanText(
-      String text, String path, List<InjectionRule> rules) {
-    List<ScanResult.Finding> findings = new ArrayList<>();
+  private static boolean scanText(
+      String text, String path, List<InjectionRule> rules, List<ScanResult.Finding> findings) {
+    Optional<String> candidate = TextNormalizer.tryNormalize(text);
+    if (candidate.isEmpty()) {
+      return false;
+    }
     Set<String> matchedRuleIds = new HashSet<>();
-    String normalized = TextNormalizer.normalize(text);
+    String normalized = candidate.get();
     collectMatches(normalized, path, rules, matchedRuleIds, findings);
 
     if (normalized.indexOf('<') >= 0) {
@@ -112,8 +117,7 @@ public final class ResultScanner {
       collectMatches(stripped, path, rules, matchedRuleIds, findings);
     }
 
-    scanEmbeddedBase64(text, path + "(base64)", rules, findings);
-    return findings;
+    return scanEmbeddedBase64(text, path + "(base64)", rules, findings);
   }
 
   private static void collectMatches(
@@ -133,19 +137,25 @@ public final class ResultScanner {
     }
   }
 
-  private static void scanEmbeddedBase64(
+  private static boolean scanEmbeddedBase64(
       String text, String path, List<InjectionRule> rules, List<ScanResult.Finding> sink) {
     Set<String> seenDecodedRules = new HashSet<>();
     Matcher matcher = BASE64_SPAN.matcher(text);
     int inspected = 0;
+    boolean complete = true;
     while (inspected < MAX_BASE64_SPANS && matcher.find()) {
       inspected++;
       Optional<String> decoded = decodePrintableBase64(matcher.group(1));
       if (decoded.isPresent()) {
-        String normalized = TextNormalizer.normalize(decoded.get());
-        collectMatches(normalized, path, rules, seenDecodedRules, sink);
+        Optional<String> normalized = TextNormalizer.tryNormalize(decoded.get());
+        if (normalized.isPresent()) {
+          collectMatches(normalized.get(), path, rules, seenDecodedRules, sink);
+        } else {
+          complete = false;
+        }
       }
     }
+    return complete;
   }
 
   private static Optional<String> decodePrintableBase64(String token) {

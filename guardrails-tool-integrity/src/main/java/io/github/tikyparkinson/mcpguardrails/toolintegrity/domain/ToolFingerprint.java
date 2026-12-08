@@ -35,7 +35,11 @@ public record ToolFingerprint(String value) {
     }
   }
 
-  /** Computes the fingerprint of the given definition. */
+  /**
+   * Computes the fingerprint of the given definition.
+   *
+   * @throws IllegalArgumentException if the schema or annotation walk exceeds the default budget
+   */
   public static ToolFingerprint of(ToolDefinition definition) {
     Objects.requireNonNull(definition, "definition");
     byte[] canonical = CanonicalForm.render(definition).getBytes(StandardCharsets.UTF_8);
